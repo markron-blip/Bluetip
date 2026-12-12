@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and feed interest preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "handle": { "type": "string", "description": "Unique lowercase creator handle." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "Private Google account email." },
+        "bio": { "type": "string", "description": "Short creator bio." },
+        "avatarKey": { "type": "string", "description": "Selected avatar style key." },
+        "interests": { "type": "array", "description": "Selected content interest categories." },
+        "postsCount": { "type": "integer", "description": "Number of uploaded posts." },
+        "totalLikesReceived": { "type": "integer", "description": "Total likes across user posts." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["userId", "handle", "displayName", "interests", "postsCount", "totalLikesReceived", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public creator profile card without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Creator Firebase Auth UID." },
+        "handle": { "type": "string", "description": "Creator handle." },
+        "displayName": { "type": "string", "description": "Creator display name." },
+        "bio": { "type": "string", "description": "Creator bio." },
+        "avatarKey": { "type": "string", "description": "Avatar style key." },
+        "interests": { "type": "array", "description": "Creator interest tags." },
+        "postsCount": { "type": "integer", "description": "Published posts count." },
+        "followersCount": { "type": "integer", "description": "Followers count." },
+        "visibility": { "type": "string", "enum": ["public"], "description": "Public profile visibility marker." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "handle", "displayName", "interests", "postsCount", "followersCount", "visibility", "createdAt", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "A short-form reel or visual photo post in the social feed.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "UID of the creator who uploaded the post." },
+        "authorHandle": { "type": "string", "description": "Creator handle." },
+        "authorDisplayName": { "type": "string", "description": "Creator display name." },
+        "authorAvatarKey": { "type": "string", "description": "Creator avatar key." },
+        "caption": { "type": "string", "description": "Post caption text." },
+        "category": { "type": "string", "description": "Primary interest category." },
+        "tags": { "type": "array", "description": "Topic tags for feed ranking." },
+        "mediaType": { "type": "string", "enum": ["REEL", "PHOTO"] },
+        "mediaKey": { "type": "string", "description": "Curated preset key or custom upload marker." },
+        "imageBase64": { "type": "string", "description": "Compressed JPEG thumbnail for user-uploaded photos or video previews." },
+        "localVideoUri": { "type": "string", "description": "Device-local URI for edited MP4 reel playback." },
+        "videoDurationMs": { "type": "integer", "description": "Duration of edited video reel in milliseconds." },
+        "audioTrack": { "type": "string", "description": "Audio track label for reels." },
+        "visibility": { "type": "string", "enum": ["public", "private"] },
+        "likesCount": { "type": "integer", "description": "Current like count." },
+        "commentsCount": { "type": "integer", "description": "Current comment count." },
+        "viewsCount": { "type": "integer", "description": "Current view count." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorHandle", "authorDisplayName", "caption", "category", "tags", "mediaType", "visibility", "likesCount", "commentsCount", "viewsCount", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Per-user like record on a post.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "postVisibility": { "type": "string", "enum": ["public", "private"] },
+        "authorId": { "type": "string" },
+        "authorHandle": { "type": "string" },
+        "authorAvatarKey": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "postVisibility", "authorId", "authorHandle", "text", "createdAt"]
+    },
+    "LikedPostRef": {
+      "title": "LikedPostRef",
+      "description": "User-scoped record of a liked post and its topic tags for feed ranking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "category": { "type": "string" },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "category", "tags", "createdAt"]
+    },
+    "SavedPostRef": {
+      "title": "SavedPostRef",
+      "description": "User-scoped bookmarked post reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "postId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "postId", "createdAt"]
+    },
+    "FollowingRef": {
+      "title": "FollowingRef",
+      "description": "User-scoped followed creator reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetHandle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetUserId", "targetHandle", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile document."
+    },
+    "/users/{userId}/liked_posts/{postId}": {
+      "schema": { "$ref": "#/entities/LikedPostRef" },
+      "description": "User's liked posts for fast heart state and interest affinity ranking."
+    },
+    "/users/{userId}/saved_posts/{postId}": {
+      "schema": { "$ref": "#/entities/SavedPostRef" },
+      "description": "User's saved/bookmarked posts."
+    },
+    "/users/{userId}/following/{targetUserId}": {
+      "schema": { "$ref": "#/entities/FollowingRef" },
+      "description": "Creators followed by this user."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public creator profile without PII."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Social reels and photo posts."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Atomic per-user like guard under each post."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments under each post."
+    }
+  }
+}

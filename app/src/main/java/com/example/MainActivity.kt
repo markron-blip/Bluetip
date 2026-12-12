@@ -1,0 +1,489 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.R
+import com.example.auth.authStateFlow
+import com.example.auth.signOutUser
+import com.example.data.model.RankedPost
+import com.example.data.model.UiState
+import com.example.data.repository.PulseRepository
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CommentsBottomSheet
+import com.example.ui.screens.CreatePostScreen
+import com.example.ui.screens.CreatorProfileSheet
+import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.FeedScreen
+import com.example.ui.screens.OnboardingProfileScreen
+import com.example.ui.screens.PostDetailOverlay
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.theme.MidnightSurface
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.PulseCoral
+import com.example.ui.theme.PulseReelTheme
+import com.example.ui.viewmodel.PulseViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+const val ROUTE_FEED = "feed"
+const val ROUTE_EXPLORE = "explore"
+const val ROUTE_CREATE = "create"
+const val ROUTE_PROFILE = "profile"
+
+private data class NavTabItem(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            PulseReelTheme {
+                AppContent()
+            }
+        }
+    }
+}
+
+@Composable
+fun AppContent(auth: FirebaseAuth = Firebase.auth) {
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ })
+    } else {
+        key(user.uid) {
+            AuthenticatedPulseShell(
+                currentUserId = user.uid,
+                suggestedName = user.displayName.orEmpty(),
+                suggestedEmail = user.email
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedPulseShell(
+    currentUserId: String,
+    suggestedName: String,
+    suggestedEmail: String?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: PulseViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                PulseViewModel(PulseRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+    val feedState by viewModel.rankedFeedState.collectAsStateWithLifecycle()
+    val feedMode by viewModel.feedMode.collectAsStateWithLifecycle()
+    val explorePosts by viewModel.exploreRankedPosts.collectAsStateWithLifecycle()
+    val selectedCategory by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val publicProfiles by viewModel.publicProfilesState.collectAsStateWithLifecycle()
+    val likedRefs by viewModel.likedRefsState.collectAsStateWithLifecycle()
+    val savedRefs by viewModel.savedRefsState.collectAsStateWithLifecycle()
+    val followingRefs by viewModel.followingRefsState.collectAsStateWithLifecycle()
+    val activeCommentsPostId by viewModel.activeCommentsPostId.collectAsStateWithLifecycle()
+    val activeCommentsState by viewModel.activeCommentsState.collectAsStateWithLifecycle()
+    val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    when (val pState = profileState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = PulseCoral)
+            }
+        }
+        is UiState.Error -> {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(text = pState.message, color = MaterialTheme.colorScheme.error)
+            }
+        }
+        is UiState.Success -> {
+            val profile = pState.data
+            if (profile == null) {
+                // First-time Google user completes Sign-Up onboarding (@handle + interests)
+                OnboardingProfileScreen(
+                    suggestedName = suggestedName,
+                    suggestedEmail = suggestedEmail,
+                    isSubmitting = isMutating,
+                    onSubmitProfile = { handle, displayName, bio, avatarKey, interests ->
+                        viewModel.saveUserProfile(
+                            handle = handle,
+                            displayName = displayName,
+                            bio = bio,
+                            avatarKey = avatarKey,
+                            interests = interests,
+                            isNewProfile = true
+                        )
+                    },
+                    onSignOut = {
+                        signOutUser(credentialManager, scope)
+                    }
+                )
+            } else {
+                val navController = rememberNavController()
+                val backStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = backStackEntry?.destination?.route ?: ROUTE_FEED
+
+                var inspectedCreatorId by remember { mutableStateOf<String?>(null) }
+                var detailPostId by remember { mutableStateOf<String?>(null) }
+
+                val allRankedPosts = remember(feedState, explorePosts) {
+                    (feedState as? UiState.Success)?.data ?: explorePosts
+                }
+                val likedIds = remember(likedRefs) { likedRefs.map { it.postId }.toSet() }
+                val savedIds = remember(savedRefs) { savedRefs.map { it.postId }.toSet() }
+                val followingIds = remember(followingRefs) { followingRefs.map { it.targetUserId }.toSet() }
+
+                val tabs = remember {
+                    listOf(
+                        NavTabItem(ROUTE_FEED, "Feed", Icons.Filled.Home, Icons.Outlined.Home, "nav_feed"),
+                        NavTabItem(ROUTE_EXPLORE, "Explore", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
+                        NavTabItem(ROUTE_CREATE, "Create", Icons.Filled.AddBox, Icons.Outlined.AddBox, "nav_create"),
+                        NavTabItem(ROUTE_PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
+                    )
+                }
+
+                val navigateToTab: (String) -> Unit = { route ->
+                    navController.navigate(route) {
+                        popUpTo(ROUTE_FEED) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+
+                if (currentRoute != ROUTE_FEED) {
+                    BackHandler { navigateToTab(ROUTE_FEED) }
+                }
+
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useNavRail = maxWidth >= 600.dp
+
+                    Scaffold(
+                        containerColor = ObsidianBg,
+                        snackbarHost = { SnackbarHost(snackbarHostState) },
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        bottomBar = {
+                            if (!useNavRail) {
+                                NavigationBar(
+                                    containerColor = MidnightSurface,
+                                    windowInsets = WindowInsets.navigationBars
+                                ) {
+                                    tabs.forEach { tab ->
+                                        val selected = currentRoute == tab.route
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { navigateToTab(tab.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = { Text(tab.label) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = PulseCoral,
+                                                selectedTextColor = Color.White,
+                                                indicatorColor = PulseCoral.copy(alpha = 0.16f),
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    ) { innerPadding ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                        ) {
+                            if (useNavRail) {
+                                NavigationRail(
+                                    containerColor = MidnightSurface,
+                                    modifier = Modifier.fillMaxHeight()
+                                ) {
+                                    tabs.forEach { tab ->
+                                        val selected = currentRoute == tab.route
+                                        NavigationRailItem(
+                                            selected = selected,
+                                            onClick = { navigateToTab(tab.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = tab.label
+                                                )
+                                            },
+                                            label = { Text(tab.label) },
+                                            colors = NavigationRailItemDefaults.colors(
+                                                selectedIconColor = PulseCoral,
+                                                selectedTextColor = Color.White,
+                                                indicatorColor = PulseCoral.copy(alpha = 0.16f),
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                            ),
+                                            modifier = Modifier.testTag(tab.testTag)
+                                        )
+                                    }
+                                }
+                            }
+
+                            NavHost(
+                                navController = navController,
+                                startDestination = ROUTE_FEED,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            ) {
+                                composable(ROUTE_FEED) {
+                                    FeedScreen(
+                                        feedState = feedState,
+                                        feedMode = feedMode,
+                                        currentUserId = currentUserId,
+                                        isMutating = isMutating,
+                                        onSelectFeedMode = viewModel::setFeedMode,
+                                        onToggleLike = viewModel::toggleLike,
+                                        onDoubleTapLike = { post ->
+                                            if (!post.likedByMe) viewModel.toggleLike(post)
+                                        },
+                                        onToggleSave = viewModel::toggleSave,
+                                        onOpenComments = viewModel::openComments,
+                                        onOpenCreatorProfile = { authorId ->
+                                            if (authorId == currentUserId) {
+                                                navigateToTab(ROUTE_PROFILE)
+                                            } else {
+                                                inspectedCreatorId = authorId
+                                            }
+                                        },
+                                        onToggleFollow = viewModel::toggleFollow,
+                                        onCreatePostClick = { navigateToTab(ROUTE_CREATE) },
+                                        onSeedStarterPosts = viewModel::seedStarterPosts
+                                    )
+                                }
+
+                                composable(ROUTE_EXPLORE) {
+                                    ExploreScreen(
+                                        rankedPosts = explorePosts,
+                                        publicProfiles = publicProfiles,
+                                        selectedCategory = selectedCategory,
+                                        searchQuery = searchQuery,
+                                        onSearchQueryChange = viewModel::setSearchQuery,
+                                        onSelectCategory = viewModel::setCategoryFilter,
+                                        onPostClick = { ranked -> detailPostId = ranked.post.id },
+                                        onToggleLike = viewModel::toggleLike,
+                                        onCreatorClick = { uid ->
+                                            if (uid == currentUserId) navigateToTab(ROUTE_PROFILE)
+                                            else inspectedCreatorId = uid
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_CREATE) {
+                                    CreatePostScreen(
+                                        isPublishing = isMutating,
+                                        onPublishPost = { caption, category, tags, mediaType, mediaKey, imageBase64, localVideoUri, videoDurationMs, audio ->
+                                            viewModel.createPost(
+                                                caption = caption,
+                                                category = category,
+                                                tags = tags,
+                                                mediaType = mediaType,
+                                                mediaKey = mediaKey,
+                                                imageBase64 = imageBase64,
+                                                localVideoUri = localVideoUri,
+                                                videoDurationMs = videoDurationMs,
+                                                audioTrack = audio,
+                                                onSuccess = { navigateToTab(ROUTE_FEED) }
+                                            )
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_PROFILE) {
+                                    val myPosts = remember(explorePosts, currentUserId) {
+                                        explorePosts.filter { it.post.authorId == currentUserId }
+                                    }
+                                    val likedPosts = remember(explorePosts, likedIds) {
+                                        explorePosts.filter { it.post.id in likedIds }
+                                    }
+                                    val savedPosts = remember(explorePosts, savedIds) {
+                                        explorePosts.filter { it.post.id in savedIds }
+                                    }
+                                    val myPublicProfile = remember(publicProfiles, currentUserId) {
+                                        publicProfiles.firstOrNull { it.userId == currentUserId }
+                                    }
+                                    ProfileScreen(
+                                        profile = profile,
+                                        myPosts = myPosts,
+                                        likedPosts = likedPosts,
+                                        savedPosts = savedPosts,
+                                        followingCount = followingIds.size,
+                                        followersCount = myPublicProfile?.followersCount ?: 0L,
+                                        isMutating = isMutating,
+                                        onUpdateProfile = { handle, displayName, bio, avatarKey, interests ->
+                                            viewModel.saveUserProfile(
+                                                handle = handle,
+                                                displayName = displayName,
+                                                bio = bio,
+                                                avatarKey = avatarKey,
+                                                interests = interests,
+                                                isNewProfile = false
+                                            )
+                                        },
+                                        onPostClick = { ranked -> detailPostId = ranked.post.id },
+                                        onSignOut = { signOutUser(credentialManager, scope) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Full-screen post detail modal overlay
+                    val activeDetailPost: RankedPost? = remember(detailPostId, explorePosts) {
+                        detailPostId?.let { id -> explorePosts.firstOrNull { it.post.id == id } }
+                    }
+                    if (activeDetailPost != null) {
+                        PostDetailOverlay(
+                            rankedPost = activeDetailPost,
+                            isOwnPost = activeDetailPost.post.authorId == currentUserId,
+                            onClose = { detailPostId = null },
+                            onToggleLike = { viewModel.toggleLike(activeDetailPost) },
+                            onToggleSave = { viewModel.toggleSave(activeDetailPost) },
+                            onOpenComments = { viewModel.openComments(activeDetailPost.post.id) },
+                            onDeletePost = { viewModel.deletePost(activeDetailPost.post.id) }
+                        )
+                    }
+
+                    // Creator profile bottom sheet
+                    val activeCreator = remember(inspectedCreatorId, publicProfiles) {
+                        inspectedCreatorId?.let { uid -> publicProfiles.firstOrNull { it.userId == uid } }
+                    }
+                    if (activeCreator != null) {
+                        val creatorPosts = remember(explorePosts, activeCreator.userId) {
+                            explorePosts.filter { it.post.authorId == activeCreator.userId }
+                        }
+                        CreatorProfileSheet(
+                            profile = activeCreator,
+                            creatorPosts = creatorPosts,
+                            isOwnProfile = activeCreator.userId == currentUserId,
+                            isFollowing = activeCreator.userId in followingIds,
+                            onDismiss = { inspectedCreatorId = null },
+                            onToggleFollow = {
+                                viewModel.toggleFollow(
+                                    activeCreator.userId,
+                                    activeCreator.handle,
+                                    activeCreator.userId in followingIds
+                                )
+                            },
+                            onPostClick = { ranked ->
+                                inspectedCreatorId = null
+                                detailPostId = ranked.post.id
+                            }
+                        )
+                    }
+
+                    // Comments bottom sheet
+                    val commentsPost = remember(activeCommentsPostId, allRankedPosts, explorePosts) {
+                        activeCommentsPostId?.let { id ->
+                            explorePosts.firstOrNull { it.post.id == id }?.post
+                                ?: allRankedPosts.firstOrNull { it.post.id == id }?.post
+                        }
+                    }
+                    if (commentsPost != null) {
+                        CommentsBottomSheet(
+                            post = commentsPost,
+                            commentsState = activeCommentsState,
+                            onDismiss = viewModel::closeComments,
+                            onSendComment = { text -> viewModel.addComment(commentsPost, text) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

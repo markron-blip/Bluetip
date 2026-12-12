@@ -1,0 +1,6 @@
+{
+  "name": "Bluetip",
+  "description": "Bluetip social short-form video and photo feed app with interest-based ranking, likes, profiles, and Google Sign-In.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

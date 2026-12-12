@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Bluetip</string>
+    <string name="tagline">Swipe. Discover. Create.</string>
+    <string name="auth_sign_in_google">Continue with Google</string>
+    <string name="auth_sign_up_google">Sign up with Google</string>
+    <string name="auth_recovery_title">Account &amp; Password Recovery</string>
+    <string name="auth_recovery_button">Open Google Account Recovery</string>
+    <string name="feed_tab_for_you">For You</string>
+    <string name="feed_tab_trending">Trending</string>
+    <string name="feed_tab_following">Following</string>
+    <string name="nav_feed">Feed</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_create">Create</string>
+    <string name="nav_profile">Profile</string>
+    <string name="empty_feed_title">Your feed is ready to roll</string>
+    <string name="empty_feed_subtitle">Create your first reel or load starter community posts to see trending and interest-based ranking in action.</string>
+    <string name="action_load_starter">Load Starter Posts</string>
+    <string name="action_create_post">Create Post</string>
+    <string name="action_sign_out">Sign out</string>
+</resources>

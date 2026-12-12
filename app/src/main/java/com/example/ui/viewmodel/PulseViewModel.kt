@@ -1,0 +1,398 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.FeedMode
+import com.example.data.model.FollowingRef
+import com.example.data.model.LikedPostRef
+import com.example.data.model.MediaType
+import com.example.data.model.Post
+import com.example.data.model.PostComment
+import com.example.data.model.PublicProfile
+import com.example.data.model.RankedPost
+import com.example.data.model.SavedPostRef
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.repository.PulseRepository
+import com.example.domain.FeedRankingEngine
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PulseViewModel(
+    private val repository: PulseRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    private val _feedMode = MutableStateFlow(FeedMode.FOR_YOU)
+    val feedMode: StateFlow<FeedMode> = _feedMode.asStateFlow()
+
+    private val _selectedCategoryFilter = MutableStateFlow<String?>(null)
+    val selectedCategoryFilter: StateFlow<String?> = _selectedCategoryFilter.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _activeCommentsPostId = MutableStateFlow<String?>(null)
+    val activeCommentsPostId: StateFlow<String?> = _activeCommentsPostId.asStateFlow()
+
+    private val _isMutating = MutableStateFlow(false)
+    val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events = _events.asSharedFlow()
+
+    private fun <T> Flow<T>.toUiStateFlow(
+        tag: String,
+        fallbackMsg: String
+    ): StateFlow<UiState<T>> = map<T, UiState<T>> { UiState.Success(it) }
+        .catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val root = firestoreError ?: error
+            Log.w(tag, fallbackMsg, root)
+            emit(UiState.Error(root.localizedMessage ?: fallbackMsg))
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val userProfileState: StateFlow<UiState<UserProfile?>> =
+        repository.observeUserProfile(currentUserId)
+            .toUiStateFlow(TAG, "Failed to load profile")
+
+    private val rawPostsState: StateFlow<UiState<List<Post>>> =
+        repository.observePublicPosts()
+            .toUiStateFlow(TAG, "Failed to load feed")
+
+    val likedRefsState: StateFlow<List<LikedPostRef>> =
+        repository.observeLikedPostRefs(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                Log.w(TAG, "Error observing liked refs", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val savedRefsState: StateFlow<List<SavedPostRef>> =
+        repository.observeSavedPostRefs(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val followingRefsState: StateFlow<List<FollowingRef>> =
+        repository.observeFollowingRefs(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val publicProfilesState: StateFlow<List<PublicProfile>> =
+        repository.observeAllPublicProfiles()
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val rankedFeedState: StateFlow<UiState<List<RankedPost>>> = combine(
+        rawPostsState,
+        userProfileState,
+        likedRefsState,
+        savedRefsState,
+        followingRefsState,
+        _feedMode
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val postsUi = values[0] as UiState<List<Post>>
+        @Suppress("UNCHECKED_CAST")
+        val profileUi = values[1] as UiState<UserProfile?>
+        @Suppress("UNCHECKED_CAST")
+        val likedRefs = values[2] as List<LikedPostRef>
+        @Suppress("UNCHECKED_CAST")
+        val savedRefs = values[3] as List<SavedPostRef>
+        @Suppress("UNCHECKED_CAST")
+        val followingRefs = values[4] as List<FollowingRef>
+        val mode = values[5] as FeedMode
+
+        when (postsUi) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(postsUi.message)
+            is UiState.Success -> {
+                val interests = (profileUi as? UiState.Success)?.data?.interests.orEmpty()
+                val savedIds = savedRefs.map { it.postId }.toSet()
+                val followingIds = followingRefs.map { it.targetUserId }.toSet()
+                val ranked = FeedRankingEngine.rankPosts(
+                    posts = postsUi.data,
+                    userInterests = interests,
+                    likedRefs = likedRefs,
+                    savedPostIds = savedIds,
+                    followingIds = followingIds,
+                    mode = mode
+                )
+                UiState.Success(ranked)
+            }
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = UiState.Loading
+    )
+
+    val exploreRankedPosts: StateFlow<List<RankedPost>> = combine(
+        rawPostsState,
+        userProfileState,
+        likedRefsState,
+        savedRefsState,
+        followingRefsState,
+        _selectedCategoryFilter,
+        _searchQuery
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val postsUi = values[0] as UiState<List<Post>>
+        @Suppress("UNCHECKED_CAST")
+        val profileUi = values[1] as UiState<UserProfile?>
+        @Suppress("UNCHECKED_CAST")
+        val likedRefs = values[2] as List<LikedPostRef>
+        @Suppress("UNCHECKED_CAST")
+        val savedRefs = values[3] as List<SavedPostRef>
+        @Suppress("UNCHECKED_CAST")
+        val followingRefs = values[4] as List<FollowingRef>
+        val categoryFilter = values[5] as String?
+        val query = (values[6] as String).trim().lowercase()
+
+        val posts = (postsUi as? UiState.Success)?.data.orEmpty()
+        val interests = (profileUi as? UiState.Success)?.data?.interests.orEmpty()
+        val ranked = FeedRankingEngine.rankPosts(
+            posts = posts,
+            userInterests = interests,
+            likedRefs = likedRefs,
+            savedPostIds = savedRefs.map { it.postId }.toSet(),
+            followingIds = followingRefs.map { it.targetUserId }.toSet(),
+            mode = FeedMode.FOR_YOU
+        )
+        ranked.filter { item ->
+            val matchesCat = categoryFilter == null || item.post.category.equals(categoryFilter, ignoreCase = true)
+            val matchesQuery = query.isEmpty() ||
+                item.post.caption.lowercase().contains(query) ||
+                item.post.authorHandle.lowercase().contains(query) ||
+                item.post.category.lowercase().contains(query) ||
+                item.post.tags.any { it.lowercase().contains(query) }
+            matchesCat && matchesQuery
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val activeCommentsState: StateFlow<UiState<List<PostComment>>> =
+        _activeCommentsPostId.flatMapLatest { postId ->
+            if (postId.isNullOrBlank()) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeComments(postId)
+                    .map<List<PostComment>, UiState<List<PostComment>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Unable to load comments"))
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    fun setFeedMode(mode: FeedMode) {
+        _feedMode.value = mode
+    }
+
+    fun setCategoryFilter(category: String?) {
+        _selectedCategoryFilter.value = if (_selectedCategoryFilter.value == category) null else category
+    }
+
+    fun setSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun openComments(postId: String) {
+        _activeCommentsPostId.value = postId
+    }
+
+    fun closeComments() {
+        _activeCommentsPostId.value = null
+    }
+
+    fun saveUserProfile(
+        handle: String,
+        displayName: String,
+        bio: String,
+        avatarKey: String,
+        interests: List<String>,
+        isNewProfile: Boolean,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.saveUserProfile(handle, displayName, bio, avatarKey, interests, isNewProfile)
+            _isMutating.value = false
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit(if (isNewProfile) "Welcome to Bluetip!" else "Profile updated")
+                    onComplete()
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not save profile")
+                }
+            )
+        }
+    }
+
+    fun createPost(
+        caption: String,
+        category: String,
+        tags: List<String>,
+        mediaType: MediaType,
+        mediaKey: String?,
+        imageBase64: String?,
+        localVideoUri: String? = null,
+        videoDurationMs: Long? = null,
+        audioTrack: String?,
+        onSuccess: () -> Unit
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile == null) {
+            _events.tryEmit("Please finish your profile setup first.")
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.createPost(
+                profile = profile,
+                caption = caption,
+                category = category,
+                tags = tags,
+                mediaType = mediaType,
+                mediaKey = mediaKey,
+                imageBase64 = imageBase64,
+                localVideoUri = localVideoUri,
+                videoDurationMs = videoDurationMs,
+                audioTrack = audioTrack
+            )
+            _isMutating.value = false
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit("Published to PulseReel!")
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Failed to publish post")
+                }
+            )
+        }
+    }
+
+    fun toggleLike(rankedPost: RankedPost) {
+        viewModelScope.launch {
+            val result = repository.toggleLike(rankedPost.post, rankedPost.likedByMe)
+            result.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Could not update like")
+            }
+        }
+    }
+
+    fun toggleSave(rankedPost: RankedPost) {
+        viewModelScope.launch {
+            val result = repository.toggleSave(rankedPost.post.id, rankedPost.savedByMe)
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit(if (!rankedPost.savedByMe) "Saved to collection" else "Removed from saved")
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not update bookmark")
+                }
+            )
+        }
+    }
+
+    fun toggleFollow(targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) {
+        viewModelScope.launch {
+            val result = repository.toggleFollow(targetUserId, targetHandle, currentlyFollowing)
+            result.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "Could not update follow status")
+            }
+        }
+    }
+
+    fun addComment(post: Post, text: String, onSuccess: () -> Unit = {}) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile == null) {
+            _events.tryEmit("Complete your profile to comment.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.addComment(post, profile, text)
+            result.fold(
+                onSuccess = { onSuccess() },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Failed to send comment")
+                }
+            )
+        }
+    }
+
+    fun deletePost(postId: String) {
+        viewModelScope.launch {
+            val result = repository.deletePost(postId)
+            result.fold(
+                onSuccess = { _events.tryEmit("Post deleted") },
+                onFailure = { err -> _events.tryEmit(err.localizedMessage ?: "Could not delete post") }
+            )
+        }
+    }
+
+    fun seedStarterPosts() {
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.seedStarterPosts(profile)
+            _isMutating.value = false
+            result.fold(
+                onSuccess = { _events.tryEmit("Starter community reels added!") },
+                onFailure = { err -> _events.tryEmit(err.localizedMessage ?: "Could not load starter posts") }
+            )
+        }
+    }
+
+    private companion object {
+        const val TAG = "PulseVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}
