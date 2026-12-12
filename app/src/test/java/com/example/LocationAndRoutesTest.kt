@@ -36,4 +36,14 @@ class LocationAndRoutesTest {
         assertEquals("1h 15m", LocationHelper.formatDurationSeconds(4500))
         assertTrue(LocationHelper.formatDurationSeconds(15).endsWith("min"))
     }
+
+    @Test
+    fun mapsKeyFormatValidation_rejectsPlaceholderAndNumericValues() {
+        assertEquals(false, RoutesApiClient.isMapsKeyFormatValid(null))
+        assertEquals(false, RoutesApiClient.isMapsKeyFormatValid(""))
+        assertEquals(false, RoutesApiClient.isMapsKeyFormatValid("MY_MAPS_API_KEY"))
+        assertEquals(false, RoutesApiClient.isMapsKeyFormatValid("1090.00"))
+        assertEquals(false, RoutesApiClient.isMapsKeyFormatValid("AQ.Ab8DummyNonMapsKeyExample12345678901234567890"))
+        assertEquals(true, RoutesApiClient.isMapsKeyFormatValid("AIzaSyDummyGoogleMapsKeyExample12345"))
+    }
 }

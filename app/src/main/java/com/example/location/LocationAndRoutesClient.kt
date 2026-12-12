@@ -15,8 +15,11 @@ import com.example.BuildConfig
 import com.example.data.model.ComputedRoute
 import com.example.data.model.RouteStep
 import com.example.data.model.RouteTravelMode
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
@@ -57,36 +60,40 @@ object LocationHelper {
     @SuppressLint("MissingPermission")
     suspend fun fetchCurrentLatLng(context: Context): LatLng? {
         if (!hasAnyLocationPermission(context)) return null
-        val client = LocationServices.getFusedLocationProviderClient(context)
-        val priority = if (hasFineLocationPermission(context)) {
-            Priority.PRIORITY_HIGH_ACCURACY
-        } else {
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        }
+        return try {
+            val client = LocationServices.getFusedLocationProviderClient(context)
+            val priority = if (hasFineLocationPermission(context)) {
+                Priority.PRIORITY_HIGH_ACCURACY
+            } else {
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            }
 
-        val current = suspendCancellableCoroutine<Location?> { cont ->
-            val tokenSource = CancellationTokenSource()
-            cont.invokeOnCancellation { tokenSource.cancel() }
-            client.getCurrentLocation(priority, tokenSource.token)
-                .addOnSuccessListener { loc ->
-                    if (cont.isActive) cont.resume(loc)
-                }
-                .addOnFailureListener {
-                    if (cont.isActive) cont.resume(null)
-                }
-        }
-        if (current != null) return LatLng(current.latitude, current.longitude)
+            val current = suspendCancellableCoroutine<Location?> { cont ->
+                val tokenSource = CancellationTokenSource()
+                cont.invokeOnCancellation { tokenSource.cancel() }
+                client.getCurrentLocation(priority, tokenSource.token)
+                    .addOnSuccessListener { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }
+            if (current != null) return LatLng(current.latitude, current.longitude)
 
-        val last = suspendCancellableCoroutine<Location?> { cont ->
-            client.lastLocation
-                .addOnSuccessListener { loc ->
-                    if (cont.isActive) cont.resume(loc)
-                }
-                .addOnFailureListener {
-                    if (cont.isActive) cont.resume(null)
-                }
+            val last = suspendCancellableCoroutine<Location?> { cont ->
+                client.lastLocation
+                    .addOnSuccessListener { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                    .addOnFailureListener {
+                        if (cont.isActive) cont.resume(null)
+                    }
+            }
+            last?.let { LatLng(it.latitude, it.longitude) }
+        } catch (_: Exception) {
+            null
         }
-        return last?.let { LatLng(it.latitude, it.longitude) }
     }
 
     suspend fun reverseGeocodeCity(context: Context, lat: Double, lng: Double): String? =
@@ -189,9 +196,55 @@ object RoutesApiClient {
             .build()
     }
 
-    fun isMapsKeyConfigured(): Boolean {
-        val key = BuildConfig.MAPS_API_KEY
-        return key.isNotBlank() && key != "MY_MAPS_API_KEY"
+    fun isMapsKeyFormatValid(rawKey: String?): Boolean {
+        val key = rawKey?.trim().orEmpty()
+        return key.startsWith("AIza") &&
+            key.length >= 30 &&
+            key != "MY_MAPS_API_KEY" &&
+            key.toDoubleOrNull() == null
+    }
+
+    fun isMapsKeyConfigured(): Boolean = isMapsKeyFormatValid(BuildConfig.MAPS_API_KEY)
+
+    fun hasValidManifestMapsApiKey(context: Context): Boolean {
+        return try {
+            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getApplicationInfo(
+                    context.packageName,
+                    PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+            }
+            val manifestKey = appInfo.metaData?.getString("com.google.android.geo.API_KEY")
+            isMapsKeyFormatValid(manifestKey)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun initializeMapsSdkSafely(context: Context): Boolean = withContext(Dispatchers.Main) {
+        if (!isMapsKeyConfigured() || !hasValidManifestMapsApiKey(context)) {
+            return@withContext false
+        }
+        try {
+            val playStatus = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+            if (playStatus != ConnectionResult.SUCCESS) {
+                return@withContext false
+            }
+            suspendCancellableCoroutine { cont ->
+                try {
+                    MapsInitializer.initialize(context.applicationContext, MapsInitializer.Renderer.LATEST) {
+                        if (cont.isActive) cont.resume(true)
+                    }
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     suspend fun computeRoute(

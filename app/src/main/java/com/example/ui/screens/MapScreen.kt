@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -79,11 +81,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ComputedRoute
 import com.example.data.model.CreatorLocation
@@ -181,6 +188,13 @@ fun MapScreen(
         position = CameraPosition.fromLatLngZoom(defaultCenter, 13f)
     }
 
+    var mapsSdkReady by remember { mutableStateOf<Boolean?>(null) }
+    var isMapLoaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(context) {
+        mapsSdkReady = RoutesApiClient.initializeMapsSdkSafely(context)
+    }
+
     val runGpsAction: (PendingLocationAction) -> Unit = { action ->
         scope.launch {
             isFetchingGps = true
@@ -193,12 +207,20 @@ fun MapScreen(
                 onDeviceLatLngUpdated(latLng)
                 when (action) {
                     PendingLocationAction.LOCATE_ONLY -> {
-                        cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(latLng, 14f))
+                        if (mapsSdkReady == true && isMapLoaded) {
+                            runCatching {
+                                cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(latLng, 14f))
+                            }
+                        }
                     }
                     PendingLocationAction.SHARE_PIN -> {
                         val city = LocationHelper.reverseGeocodeCity(context, latLng.latitude, latLng.longitude)
                         onShareLocation(latLng, city, statusDraft, approximateOnly)
-                        cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(latLng, 13.5f))
+                        if (mapsSdkReady == true && isMapLoaded) {
+                            runCatching {
+                                cameraPositionState.animate(CameraUpdateFactory.newLatLngZoom(latLng, 13.5f))
+                            }
+                        }
                     }
                     PendingLocationAction.ROUTE_TO_SELECTED -> {
                         selectedCreator?.let { onComputeRoute(it, selectedTravelMode) }
@@ -249,19 +271,22 @@ fun MapScreen(
     }
 
     // Auto-frame camera when selected creator changes (and no route active)
-    LaunchedEffect(selectedCreator?.userId) {
-        if (selectedCreator != null && activeRouteState !is UiState.Success) {
-            cameraPositionState.animate(
-                CameraUpdateFactory.newLatLngZoom(
-                    LatLng(selectedCreator.latitude, selectedCreator.longitude),
-                    14f
+    LaunchedEffect(selectedCreator?.userId, mapsSdkReady, isMapLoaded) {
+        if (mapsSdkReady == true && isMapLoaded && selectedCreator != null && activeRouteState !is UiState.Success) {
+            runCatching {
+                cameraPositionState.animate(
+                    CameraUpdateFactory.newLatLngZoom(
+                        LatLng(selectedCreator.latitude, selectedCreator.longitude),
+                        14f
+                    )
                 )
-            )
+            }
         }
     }
 
     // Auto-fit bounds when route succeeds
-    LaunchedEffect(activeRouteState) {
+    LaunchedEffect(activeRouteState, mapsSdkReady, isMapLoaded) {
+        if (mapsSdkReady != true || !isMapLoaded) return@LaunchedEffect
         val route = (activeRouteState as? UiState.Success)?.data ?: return@LaunchedEffect
         val pts = buildList {
             myDeviceLatLng?.let { add(it) }
@@ -279,7 +304,9 @@ fun MapScreen(
         }
     }
 
-    val mapsKeyConfigured = remember { RoutesApiClient.isMapsKeyConfigured() }
+    val mapsKeyConfigured = remember {
+        RoutesApiClient.isMapsKeyConfigured() && RoutesApiClient.hasValidManifestMapsApiKey(context)
+    }
 
     Column(
         modifier = Modifier
@@ -449,7 +476,7 @@ fun MapScreen(
                         Icon(Icons.Filled.WarningAmber, contentDescription = null, tint = AmberSpark, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Add MAPS_API_KEY in AI Studio Secrets for Google Maps tiles & in-app Routes. External Maps navigation still works.",
+                            text = "Add a valid MAPS_API_KEY in AI Studio Secrets for Google Maps tiles & in-app Routes. Radar map & Google Maps navigation are active.",
                             style = MaterialTheme.typography.bodySmall,
                             color = AmberSpark
                         )
@@ -496,9 +523,13 @@ fun MapScreen(
                             followingIds = followingIds,
                             hasLocationPermission = hasLocationPermission,
                             myDeviceLatLng = myDeviceLatLng,
+                            defaultCenter = defaultCenter,
                             activeRoute = (activeRouteState as? UiState.Success)?.data,
                             cameraPositionState = cameraPositionState,
+                            mapsSdkReady = mapsSdkReady,
+                            isMapLoaded = isMapLoaded,
                             isFetchingGps = isFetchingGps,
+                            onMapLoaded = { isMapLoaded = true },
                             onMarkerSelect = onSelectCreator,
                             onLocateMeClick = { requestOrRunGps(PendingLocationAction.LOCATE_ONLY) }
                         )
@@ -592,9 +623,13 @@ fun MapScreen(
                         followingIds = followingIds,
                         hasLocationPermission = hasLocationPermission,
                         myDeviceLatLng = myDeviceLatLng,
+                        defaultCenter = defaultCenter,
                         activeRoute = (activeRouteState as? UiState.Success)?.data,
                         cameraPositionState = cameraPositionState,
+                        mapsSdkReady = mapsSdkReady,
+                        isMapLoaded = isMapLoaded,
                         isFetchingGps = isFetchingGps,
+                        onMapLoaded = { isMapLoaded = true },
                         onMarkerSelect = onSelectCreator,
                         onLocateMeClick = { requestOrRunGps(PendingLocationAction.LOCATE_ONLY) }
                     )
@@ -704,89 +739,135 @@ private fun CreatorGoogleMapPane(
     followingIds: Set<String>,
     hasLocationPermission: Boolean,
     myDeviceLatLng: LatLng?,
+    defaultCenter: LatLng,
     activeRoute: ComputedRoute?,
     cameraPositionState: com.google.maps.android.compose.CameraPositionState,
+    mapsSdkReady: Boolean?,
+    isMapLoaded: Boolean,
     isFetchingGps: Boolean,
+    onMapLoaded: () -> Unit,
     onMarkerSelect: (String?) -> Unit,
     onLocateMeClick: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        GoogleMap(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("google_map_canvas"),
-            cameraPositionState = cameraPositionState,
-            properties = MapProperties(
-                isMyLocationEnabled = hasLocationPermission,
-                mapType = MapType.NORMAL
-            ),
-            uiSettings = MapUiSettings(
-                zoomControlsEnabled = false,
-                myLocationButtonEnabled = false,
-                compassEnabled = true,
-                mapToolbarEnabled = false
-            ),
-            onMapClick = { onMarkerSelect(null) }
-        ) {
-            // Render route polyline if computed
-            if (activeRoute != null && activeRoute.points.size >= 2) {
-                val routeLatLngs = remember(activeRoute) {
-                    activeRoute.points.map { LatLng(it.first, it.second) }
+        when (mapsSdkReady) {
+            null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(ObsidianBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = NeonCyan)
                 }
-                Polyline(
-                    points = routeLatLngs,
-                    color = Color(0xFF0A192F),
-                    width = 20f
-                )
-                Polyline(
-                    points = routeLatLngs,
-                    color = NeonCyan,
-                    width = 12f
-                )
             }
 
-            // Render each sharing creator's marker
-            creators.forEach { creator ->
-                val isMe = creator.userId == currentUserId
-                val isSelected = creator.userId == selectedCreatorId
-                val isFollowing = creator.userId in followingIds
-
-                val markerState = remember(creator.userId) {
-                    MarkerState(position = LatLng(creator.latitude, creator.longitude))
-                }
-                LaunchedEffect(creator.latitude, creator.longitude) {
-                    markerState.position = LatLng(creator.latitude, creator.longitude)
-                }
-
-                val hue = when {
-                    isMe -> BitmapDescriptorFactory.HUE_AZURE
-                    isSelected -> BitmapDescriptorFactory.HUE_ROSE
-                    isFollowing -> BitmapDescriptorFactory.HUE_CYAN
-                    else -> BitmapDescriptorFactory.HUE_ORANGE
-                }
-
-                Marker(
-                    state = markerState,
-                    title = if (isMe) "You (@${creator.handle})" else "@${creator.handle}",
-                    snippet = creator.statusMessage ?: creator.cityLabel ?: creator.displayName,
-                    icon = BitmapDescriptorFactory.defaultMarker(hue),
-                    onClick = {
-                        if (!isMe) {
-                            onMarkerSelect(creator.userId)
+            true -> {
+                GoogleMap(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("google_map_canvas"),
+                    cameraPositionState = cameraPositionState,
+                    properties = MapProperties(
+                        isMyLocationEnabled = hasLocationPermission,
+                        mapType = MapType.NORMAL
+                    ),
+                    uiSettings = MapUiSettings(
+                        zoomControlsEnabled = false,
+                        myLocationButtonEnabled = false,
+                        compassEnabled = true,
+                        mapToolbarEnabled = false
+                    ),
+                    onMapLoaded = onMapLoaded,
+                    onMapClick = { onMarkerSelect(null) }
+                ) {
+                    // Render route polyline if computed
+                    if (activeRoute != null && activeRoute.points.size >= 2) {
+                        val routeLatLngs = remember(activeRoute) {
+                            activeRoute.points.map { LatLng(it.first, it.second) }
                         }
-                        false
+                        Polyline(
+                            points = routeLatLngs,
+                            color = Color(0xFF0A192F),
+                            width = 20f
+                        )
+                        Polyline(
+                            points = routeLatLngs,
+                            color = NeonCyan,
+                            width = 12f
+                        )
                     }
-                )
+
+                    // Render each sharing creator's marker
+                    creators.forEach { creator ->
+                        val isMe = creator.userId == currentUserId
+                        val isSelected = creator.userId == selectedCreatorId
+                        val isFollowing = creator.userId in followingIds
+
+                        val markerState = remember(creator.userId) {
+                            MarkerState(position = LatLng(creator.latitude, creator.longitude))
+                        }
+                        LaunchedEffect(creator.latitude, creator.longitude) {
+                            markerState.position = LatLng(creator.latitude, creator.longitude)
+                        }
+
+                        val hue = when {
+                            isMe -> BitmapDescriptorFactory.HUE_AZURE
+                            isSelected -> BitmapDescriptorFactory.HUE_ROSE
+                            isFollowing -> BitmapDescriptorFactory.HUE_CYAN
+                            else -> BitmapDescriptorFactory.HUE_ORANGE
+                        }
+                        val markerIcon = remember(isMapLoaded, hue) {
+                            if (isMapLoaded) {
+                                runCatching { BitmapDescriptorFactory.defaultMarker(hue) }.getOrNull()
+                            } else {
+                                null
+                            }
+                        }
+
+                        Marker(
+                            state = markerState,
+                            title = if (isMe) "You (@${creator.handle})" else "@${creator.handle}",
+                            snippet = creator.statusMessage ?: creator.cityLabel ?: creator.displayName,
+                            icon = markerIcon,
+                            onClick = {
+                                if (!isMe) {
+                                    onMarkerSelect(creator.userId)
+                                }
+                                false
+                            }
+                        )
+                    }
+
+                    // Also render a local GPS origin marker if route active & user isn't publicly sharing
+                    if (myDeviceLatLng != null && creators.none { it.userId == currentUserId }) {
+                        val myState = remember { MarkerState(position = myDeviceLatLng) }
+                        LaunchedEffect(myDeviceLatLng) { myState.position = myDeviceLatLng }
+                        val myIcon = remember(isMapLoaded) {
+                            if (isMapLoaded) {
+                                runCatching {
+                                    BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
+                                }.getOrNull()
+                            } else {
+                                null
+                            }
+                        }
+                        Marker(
+                            state = myState,
+                            title = "Your Location",
+                            icon = myIcon
+                        )
+                    }
+                }
             }
 
-            // Also render a local GPS origin marker if route active & user isn't publicly sharing
-            if (myDeviceLatLng != null && creators.none { it.userId == currentUserId }) {
-                val myState = remember { MarkerState(position = myDeviceLatLng) }
-                LaunchedEffect(myDeviceLatLng) { myState.position = myDeviceLatLng }
-                Marker(
-                    state = myState,
-                    title = "Your Location",
-                    icon = BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
+            false -> {
+                CreatorRadarFallbackPane(
+                    creators = creators,
+                    currentUserId = currentUserId,
+                    selectedCreatorId = selectedCreatorId,
+                    centerLatLng = myDeviceLatLng ?: defaultCenter,
+                    onMarkerSelect = onMarkerSelect
                 )
             }
         }
@@ -817,6 +898,168 @@ private fun CreatorGoogleMapPane(
                         imageVector = Icons.Filled.MyLocation,
                         contentDescription = "Center on my location",
                         tint = NeonCyan
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatorRadarFallbackPane(
+    creators: List<CreatorLocation>,
+    currentUserId: String,
+    selectedCreatorId: String?,
+    centerLatLng: LatLng,
+    onMarkerSelect: (String?) -> Unit
+) {
+    val otherCreators = remember(creators, currentUserId) {
+        creators.filter { it.userId != currentUserId }
+    }
+    val selectedCreator = remember(otherCreators, selectedCreatorId) {
+        selectedCreatorId?.let { id -> otherCreators.firstOrNull { it.userId == id } }
+    }
+    val density = LocalDensity.current
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0D18))
+            .clickable { onMarkerSelect(null) }
+            .testTag("creator_radar_fallback_canvas")
+    ) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+        val cx = widthPx / 2f
+        val cy = heightPx * 0.43f
+        val maxRadius = (minOf(widthPx, heightPx) * 0.36f).coerceAtLeast(80f)
+
+        val maxDistance = remember(otherCreators, centerLatLng) {
+            otherCreators.maxOfOrNull {
+                LocationHelper.distanceMetersBetween(
+                    centerLatLng.latitude,
+                    centerLatLng.longitude,
+                    it.latitude,
+                    it.longitude
+                )
+            }?.coerceAtLeast(1500f) ?: 5000f
+        }
+
+        val pinOffsets = remember(otherCreators, centerLatLng, cx, cy, maxRadius, maxDistance) {
+            otherCreators.mapIndexed { idx, creator ->
+                val dist = LocationHelper.distanceMetersBetween(
+                    centerLatLng.latitude,
+                    centerLatLng.longitude,
+                    creator.latitude,
+                    creator.longitude
+                )
+                val normalized = (dist / maxDistance).coerceIn(0.24f, 0.96f)
+                val dLat = creator.latitude - centerLatLng.latitude
+                val dLng = creator.longitude - centerLatLng.longitude
+                val angle = if (dLat == 0.0 && dLng == 0.0) {
+                    (idx * 1.35)
+                } else {
+                    kotlin.math.atan2(-dLat, dLng)
+                }
+                val px = cx + (normalized * maxRadius * kotlin.math.cos(angle)).toFloat()
+                val py = cy + (normalized * maxRadius * kotlin.math.sin(angle)).toFloat()
+                creator to Offset(px, py)
+            }
+        }
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val gridStep = 44.dp.toPx()
+            var x = 0f
+            while (x < size.width) {
+                drawLine(Color.White.copy(alpha = 0.04f), Offset(x, 0f), Offset(x, size.height), 1f)
+                x += gridStep
+            }
+            var y = 0f
+            while (y < size.height) {
+                drawLine(Color.White.copy(alpha = 0.04f), Offset(0f, y), Offset(size.width, y), 1f)
+                y += gridStep
+            }
+
+            listOf(0.35f, 0.68f, 1.0f).forEach { factor ->
+                drawCircle(
+                    color = NeonCyan.copy(alpha = 0.22f),
+                    radius = maxRadius * factor,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+            }
+
+            if (selectedCreator != null) {
+                val targetOffset = pinOffsets.firstOrNull { it.first.userId == selectedCreator.userId }?.second
+                if (targetOffset != null) {
+                    drawLine(
+                        color = PulseCoral,
+                        start = Offset(cx, cy),
+                        end = targetOffset,
+                        strokeWidth = 3.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+                    )
+                }
+            }
+        }
+
+        // Center You Pin
+        Surface(
+            shape = CircleShape,
+            color = NeonCyan.copy(alpha = 0.22f),
+            border = BorderStroke(2.dp, NeonCyan),
+            modifier = Modifier
+                .offset {
+                    val half = with(density) { 20.dp.roundToPx() }
+                    IntOffset(cx.toInt() - half, cy.toInt() - half)
+                }
+                .size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.MyLocation, contentDescription = "Your center", tint = NeonCyan, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Nearby Creator Pins
+        pinOffsets.forEach { (creator, pt) ->
+            val isSelected = creator.userId == selectedCreatorId
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .offset {
+                        val halfW = with(density) { 36.dp.roundToPx() }
+                        val halfH = with(density) { 24.dp.roundToPx() }
+                        IntOffset(pt.x.toInt() - halfW, pt.y.toInt() - halfH)
+                    }
+                    .width(72.dp)
+                    .clickable { onMarkerSelect(creator.userId) }
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) PulseCoral else MidnightSurface,
+                    border = BorderStroke(2.dp, if (isSelected) Color.White else NeonCyan),
+                    shadowElevation = 6.dp
+                ) {
+                    Box(modifier = Modifier.padding(2.dp)) {
+                        CreatorAvatar(
+                            avatarKey = creator.avatarKey,
+                            displayName = creator.displayName,
+                            size = 34.dp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.72f)
+                ) {
+                    Text(
+                        text = "@${creator.handle}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
