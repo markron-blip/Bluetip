@@ -104,12 +104,21 @@ test("User profile PII isolation and partial update enforcement", async () => {
     })
   );
 
-  // Valid partial update succeeds
+  // Valid partial update succeeds including custom avatarBase64
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       bio: "Updated bio",
+      avatarBase64: "dGVzdF9hdmF0YXJfYmFzZTY0",
       interests: ["Photography", "Travel"],
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // Oversized avatarBase64 (>120000 chars) is rejected
+  await assertFails(
+    aliceDb.collection("public_profiles").doc(ALICE_UID).update({
+      avatarBase64: "x".repeat(120001),
+      updatedAt: pastDate(500),
     })
   );
 });
@@ -258,11 +267,40 @@ test("Atomic follow / unfollow updates public_profiles followersCount", async ()
     targetHandle: "alice_creates",
     createdAt: pastDate(1000),
   });
+  followBatch.set(bobDb.collection("public_profiles").doc(ALICE_UID).collection("followers").doc(BOB_UID), {
+    userId: ALICE_UID,
+    followerUserId: BOB_UID,
+    followerHandle: "bob_456",
+    createdAt: pastDate(1000),
+  });
   followBatch.update(bobDb.collection("public_profiles").doc(ALICE_UID), {
     followersCount: 1,
     updatedAt: pastDate(1000),
   });
   await assertSucceeds(followBatch.commit());
+
+  // Both Alice and Bob can list Alice's followers
+  await assertSucceeds(aliceDb.collection("public_profiles").doc(ALICE_UID).collection("followers").get());
+
+  // Bob cannot spoof a follower record on Alice's behalf for a third user
+  await assertFails(
+    bobDb.collection("public_profiles").doc(ALICE_UID).collection("followers").doc("charlie_999").set({
+      userId: ALICE_UID,
+      followerUserId: "charlie_999",
+      followerHandle: "charlie",
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Atomic unfollow removes both following and follower docs and decrements followersCount
+  const unfollowBatch = bobDb.batch();
+  unfollowBatch.delete(bobDb.collection("users").doc(BOB_UID).collection("following").doc(ALICE_UID));
+  unfollowBatch.delete(bobDb.collection("public_profiles").doc(ALICE_UID).collection("followers").doc(BOB_UID));
+  unfollowBatch.update(bobDb.collection("public_profiles").doc(ALICE_UID), {
+    followersCount: 0,
+    updatedAt: pastDate(400),
+  });
+  await assertSucceeds(unfollowBatch.commit());
 });
 
 test("Creator location sharing opt-in, privacy filtering, and ownership enforcement", async () => {

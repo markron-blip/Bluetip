@@ -107,6 +107,7 @@ data class UserProfile(
     val email: String? = null,
     val bio: String? = null,
     val avatarKey: String? = null,
+    val avatarBase64: String? = null,
     val interests: List<String> = emptyList(),
     val postsCount: Long = 0L,
     val totalLikesReceived: Long = 0L,
@@ -123,6 +124,7 @@ data class PublicProfile(
     val displayName: String = "",
     val bio: String? = null,
     val avatarKey: String? = null,
+    val avatarBase64: String? = null,
     val interests: List<String> = emptyList(),
     val postsCount: Long = 0L,
     val followersCount: Long = 0L,
@@ -207,6 +209,16 @@ data class FollowingRef(
     val userId: String = "",
     val targetUserId: String = "",
     val targetHandle: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FollowerRef(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val followerUserId: String = "",
+    val followerHandle: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

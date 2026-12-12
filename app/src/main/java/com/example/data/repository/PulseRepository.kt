@@ -5,6 +5,7 @@ import com.example.R
 import com.example.data.error.OperationType
 import com.example.data.error.handleFirestoreError
 import com.example.data.model.CreatorLocation
+import com.example.data.model.FollowerRef
 import com.example.data.model.FollowingRef
 import com.example.data.model.LikedPostRef
 import com.example.data.model.MediaType
@@ -174,6 +175,19 @@ class PulseRepository(
         )
     }
 
+    fun observeFollowersRefs(userId: String): Flow<List<FollowerRef>> = flow {
+        require(userId.isNotBlank()) { "userId must not be blank" }
+        val path = "public_profiles/$userId/followers"
+        emitAll(
+            db.collection("public_profiles").document(userId).collection("followers")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(FollowerRef::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, userId)
+        )
+    }
+
     fun observeComments(postId: String): Flow<List<PostComment>> = flow {
         val uid = requireUserId()
         require(postId.isNotBlank()) { "postId must not be blank" }
@@ -198,7 +212,9 @@ class PulseRepository(
         bio: String,
         avatarKey: String,
         interests: List<String>,
-        isNewProfile: Boolean
+        isNewProfile: Boolean,
+        avatarBase64: String? = null,
+        clearCustomAvatar: Boolean = false
     ): Result<Unit> {
         val sanitizedHandle = handle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
         val cleanDisplayName = displayName.trim()
@@ -213,6 +229,11 @@ class PulseRepository(
             }
             require(cleanDisplayName.length in 1..40) {
                 "Display name must be 1–40 characters."
+            }
+            if (avatarBase64 != null) {
+                require(avatarBase64.length <= 120_000) {
+                    "Selected profile photo is too large."
+                }
             }
             path = "users/$uid"
 
@@ -237,7 +258,10 @@ class PulseRepository(
                 if (!userEmail.isNullOrBlank()) {
                     privatePayload["email"] = userEmail
                 }
-                val publicPayload = mapOf<String, Any>(
+                if (avatarBase64 != null) {
+                    privatePayload["avatarBase64"] = avatarBase64
+                }
+                val publicPayload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "handle" to sanitizedHandle,
                     "displayName" to cleanDisplayName,
@@ -250,10 +274,13 @@ class PulseRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (avatarBase64 != null) {
+                    publicPayload["avatarBase64"] = avatarBase64
+                }
                 batch.set(userRef, privatePayload)
                 batch.set(publicRef, publicPayload)
             } else {
-                val updateFields = mapOf<String, Any>(
+                val updateFields = mutableMapOf<String, Any>(
                     "handle" to sanitizedHandle,
                     "displayName" to cleanDisplayName,
                     "bio" to cleanBio,
@@ -261,6 +288,11 @@ class PulseRepository(
                     "interests" to cleanInterests,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (avatarBase64 != null) {
+                    updateFields["avatarBase64"] = avatarBase64
+                } else if (clearCustomAvatar) {
+                    updateFields["avatarBase64"] = FieldValue.delete()
+                }
                 batch.update(userRef, updateFields)
                 batch.update(publicRef, updateFields)
             }
@@ -449,13 +481,22 @@ class PulseRepository(
         }
     }
 
-    suspend fun toggleFollow(targetUserId: String, targetHandle: String, currentlyFollowing: Boolean): Result<Unit> {
+    suspend fun toggleFollow(
+        targetUserId: String,
+        targetHandle: String,
+        myHandle: String,
+        currentlyFollowing: Boolean
+    ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/following/$targetUserId"
         return try {
             val uid = requireUserId()
             require(targetUserId.isNotBlank() && targetUserId != uid) { "Cannot follow this account." }
+            val cleanMyHandle = myHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+                .take(24)
+                .let { if (it.length >= 3) it else "creator_${uid.take(6).lowercase()}" }
             val followingRef = db.collection("users").document(uid).collection("following").document(targetUserId)
             val targetProfileRef = db.collection("public_profiles").document(targetUserId)
+            val targetFollowerRef = targetProfileRef.collection("followers").document(uid)
             path = followingRef.path
 
             val batch = db.batch()
@@ -469,6 +510,15 @@ class PulseRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
+                batch.set(
+                    targetFollowerRef,
+                    mapOf(
+                        "userId" to targetUserId,
+                        "followerUserId" to uid,
+                        "followerHandle" to cleanMyHandle,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 batch.update(
                     targetProfileRef,
                     mapOf(
@@ -478,6 +528,7 @@ class PulseRepository(
                 )
             } else {
                 batch.delete(followingRef)
+                batch.delete(targetFollowerRef)
                 batch.update(
                     targetProfileRef,
                     mapOf(

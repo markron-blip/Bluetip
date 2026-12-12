@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.material.icons.filled.MusicNote
@@ -74,6 +75,7 @@ import com.example.data.model.MediaType
 import com.example.data.model.PulseTopics
 import com.example.data.model.StudioMediaPreset
 import com.example.ui.components.presetDrawableRes
+import com.example.ui.editor.ProjectsHubScreen
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.ObsidianBg
@@ -108,9 +110,11 @@ fun CreatePostScreen(
     var editedVideoSummary by remember { mutableStateOf<String?>(null) }
     var isProcessingImage by remember { mutableStateOf(false) }
 
-    // In-app Video Editor overlay state
+    // In-app Video Editor & Projects Hub overlay state
+    var showProjectsHub by remember { mutableStateOf(false) }
     var showVideoEditor by remember { mutableStateOf(false) }
     var editorSourceVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var editorProjectTitle by remember { mutableStateOf("New project") }
 
     var mediaType by remember { mutableStateOf(MediaType.REEL) }
     var caption by remember { mutableStateOf("") }
@@ -125,6 +129,7 @@ fun CreatePostScreen(
         if (uri != null) {
             errorMessage = null
             editorSourceVideoUri = uri
+            editorProjectTitle = "New project"
             showVideoEditor = true
         }
     }
@@ -156,14 +161,37 @@ fun CreatePostScreen(
         VideoEditorScreen(
             sourceVideoUri = editorSourceVideoUri,
             sourcePreset = if (editorSourceVideoUri == null) (selectedPreset ?: StudioMediaPreset.NEON_CITY) else null,
+            initialProjectTitle = editorProjectTitle,
             onCancel = { showVideoEditor = false },
             onExportComplete = { result ->
                 editedVideoUri = result.exportedUri
                 editedVideoDurationMs = result.durationMs
                 editedVideoSummary = result.summaryLabel
                 pickedImageBase64 = result.thumbnailBase64
+                result.audioTitle?.let { audioTrack = it }
                 mediaType = MediaType.REEL
                 showVideoEditor = false
+                showProjectsHub = false
+            }
+        )
+        return
+    }
+
+    if (showProjectsHub) {
+        ProjectsHubScreen(
+            onBack = { showProjectsHub = false },
+            onOpenVideoUri = { uri, title ->
+                editorSourceVideoUri = uri
+                editorProjectTitle = title ?: "New project"
+                showProjectsHub = false
+                showVideoEditor = true
+            },
+            onOpenStudioPreset = { preset ->
+                selectedPreset = preset
+                editorSourceVideoUri = null
+                editorProjectTitle = preset.title
+                showProjectsHub = false
+                showVideoEditor = true
             }
         )
         return
@@ -275,6 +303,7 @@ fun CreatePostScreen(
                     OutlinedButton(
                         onClick = {
                             editorSourceVideoUri = editedVideoUri
+                            editorProjectTitle = selectedPreset?.title ?: "Studio Project"
                             showVideoEditor = true
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -285,9 +314,21 @@ fun CreatePostScreen(
                         Icon(Icons.Filled.VideoSettings, contentDescription = null, tint = NeonCyan, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (editedVideoUri != null) "Re-open Video Editor" else "Edit Studio Clip",
+                            text = if (editedVideoUri != null) "Re-open Video Editor" else "Open Studio Editor",
                             color = NeonCyan
                         )
+                    }
+
+                    OutlinedButton(
+                        onClick = { showProjectsHub = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("open_projects_hub_button")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Projects Drafts", color = Color.White)
                     }
 
                     OutlinedButton(

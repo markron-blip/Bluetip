@@ -89,7 +89,9 @@ fun FeedScreen(
     onOpenCreatorProfile: (String) -> Unit,
     onToggleFollow: (targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) -> Unit,
     onCreatePostClick: () -> Unit,
-    onSeedStarterPosts: () -> Unit
+    onSeedStarterPosts: () -> Unit,
+    avatarPhotoByUserId: Map<String, String> = emptyMap(),
+    autoPlayReels: Boolean = true
 ) {
     val context = LocalContext.current
     var inspectedPost by remember { mutableStateOf<RankedPost?>(null) }
@@ -142,6 +144,8 @@ fun FeedScreen(
                         ReelFeedPage(
                             rankedPost = item,
                             isOwnPost = item.post.authorId == currentUserId,
+                            avatarPhotoBase64 = avatarPhotoByUserId[item.post.authorId],
+                            autoPlayReels = autoPlayReels,
                             onLikeClick = { onToggleLike(item) },
                             onDoubleTapLike = { onDoubleTapLike(item) },
                             onSaveClick = { onToggleSave(item) },
@@ -239,6 +243,8 @@ private fun FeedModeTopBar(
 private fun ReelFeedPage(
     rankedPost: RankedPost,
     isOwnPost: Boolean,
+    avatarPhotoBase64: String? = null,
+    autoPlayReels: Boolean = true,
     onLikeClick: () -> Unit,
     onDoubleTapLike: () -> Unit,
     onSaveClick: () -> Unit,
@@ -260,6 +266,7 @@ private fun ReelFeedPage(
             post = post,
             modifier = Modifier.fillMaxSize(),
             interactive = true,
+            autoPlay = autoPlayReels,
             onDoubleTapLike = onDoubleTapLike
         )
 
@@ -401,7 +408,8 @@ private fun ReelFeedPage(
                         avatarKey = post.authorAvatarKey,
                         displayName = post.authorDisplayName,
                         size = 46.dp,
-                        showStoryRing = true
+                        showStoryRing = true,
+                        avatarBase64 = avatarPhotoBase64
                     )
                 }
 

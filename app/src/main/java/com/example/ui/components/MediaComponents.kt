@@ -99,6 +99,7 @@ fun PostMediaCanvas(
     post: Post,
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
+    autoPlay: Boolean = true,
     onDoubleTapLike: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -121,7 +122,7 @@ fun PostMediaCanvas(
         }
     }
 
-    var isPlaying by remember(post.id) { mutableStateOf(true) }
+    var isPlaying by remember(post.id, autoPlay) { mutableStateOf(autoPlay) }
     var showHeartBurst by remember { mutableStateOf(false) }
     var showPlayIndicator by remember { mutableStateOf(false) }
 
@@ -130,7 +131,7 @@ fun PostMediaCanvas(
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(playableVideoUri))
                 repeatMode = Player.REPEAT_MODE_ALL
-                playWhenReady = true
+                playWhenReady = autoPlay
                 prepare()
             }
         } else null
@@ -362,9 +363,13 @@ fun CreatorAvatar(
     avatarKey: String?,
     displayName: String,
     size: Dp = 44.dp,
-    showStoryRing: Boolean = true
+    showStoryRing: Boolean = true,
+    avatarBase64: String? = null
 ) {
     val style = AvatarStyle.fromKey(avatarKey)
+    val decodedPhoto = remember(avatarBase64) {
+        ImageHelper.decodeBase64ToImageBitmap(avatarBase64)
+    }
     val gradientColors = when (style) {
         AvatarStyle.CORAL -> listOf(PulseCoral, AmberSpark)
         AvatarStyle.CYAN -> listOf(NeonCyan, Color(0xFF4B7BFF))
@@ -389,11 +394,20 @@ fun CreatorAvatar(
             .background(Brush.linearGradient(gradientColors.map { it.copy(alpha = 0.35f) })),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = style.emoji,
-            fontSize = (size.value * 0.44f).sp,
-            fontWeight = FontWeight.Bold
-        )
+        if (decodedPhoto != null) {
+            Image(
+                bitmap = decodedPhoto,
+                contentDescription = "$displayName profile photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = style.emoji,
+                fontSize = (size.value * 0.44f).sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 

@@ -3,6 +3,8 @@ package com.example.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Base64
@@ -11,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 object ImageHelper {
 
@@ -37,6 +40,87 @@ object ImageHelper {
                 } ?: return@withContext null
 
                 compressBitmapToBase64(decoded)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    suspend fun encodeAvatarToCompactBase64(context: Context, uri: Uri): String? =
+        withContext(Dispatchers.IO) {
+            try {
+                val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOptions)
+                }
+
+                val targetMax = 256
+                var sampleSize = 1
+                while (
+                    boundsOptions.outWidth / sampleSize > targetMax * 2 ||
+                    boundsOptions.outHeight / sampleSize > targetMax * 2
+                ) {
+                    sampleSize *= 2
+                }
+
+                val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOptions)
+                } ?: return@withContext null
+
+                val rotationDegrees = try {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        when (
+                            ExifInterface(stream).getAttributeInt(
+                                ExifInterface.TAG_ORIENTATION,
+                                ExifInterface.ORIENTATION_NORMAL
+                            )
+                        ) {
+                            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    } ?: 0f
+                } catch (_: Exception) {
+                    0f
+                }
+
+                val oriented = if (rotationDegrees != 0f) {
+                    val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                    Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                        if (it != decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+
+                // Center square crop for clean circular avatar
+                val side = minOf(oriented.width, oriented.height).coerceAtLeast(1)
+                val xOffset = ((oriented.width - side) / 2).coerceAtLeast(0)
+                val yOffset = ((oriented.height - side) / 2).coerceAtLeast(0)
+                val cropped = Bitmap.createBitmap(oriented, xOffset, yOffset, side, side).also {
+                    if (it != oriented) oriented.recycle()
+                }
+
+                val scaled = if (side > targetMax) {
+                    Bitmap.createScaledBitmap(cropped, targetMax, targetMax, true).also {
+                        if (it != cropped) cropped.recycle()
+                    }
+                } else {
+                    cropped
+                }
+
+                var quality = 80
+                var bytes: ByteArray
+                do {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    bytes = out.toByteArray()
+                    quality -= 12
+                } while (bytes.size > 70_000 && quality >= 30)
+
+                scaled.recycle()
+                Base64.encodeToString(bytes, Base64.NO_WRAP)
             } catch (_: Exception) {
                 null
             }
@@ -115,5 +199,24 @@ object ImageHelper {
         } catch (_: Exception) {
             null
         }
+    }
+
+    suspend fun computeCacheSizeBytes(context: Context): Long = withContext(Dispatchers.IO) {
+        dirSize(context.cacheDir)
+    }
+
+    suspend fun clearAppCache(context: Context): Long = withContext(Dispatchers.IO) {
+        val before = dirSize(context.cacheDir)
+        context.cacheDir.listFiles()?.forEach { child ->
+            runCatching { child.deleteRecursively() }
+        }
+        val after = dirSize(context.cacheDir)
+        (before - after).coerceAtLeast(0L)
+    }
+
+    private fun dirSize(file: File?): Long {
+        if (file == null || !file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return file.listFiles()?.sumOf { dirSize(it) } ?: 0L
     }
 }

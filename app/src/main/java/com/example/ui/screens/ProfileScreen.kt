@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,14 +36,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -52,17 +62,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -78,6 +93,8 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PulseCoral
 import com.example.ui.theme.SurfaceElevated
+import com.example.util.ImageHelper
+import kotlinx.coroutines.launch
 
 private enum class ProfileGridTab {
     MY_POSTS,
@@ -95,18 +112,55 @@ fun ProfileScreen(
     followingCount: Int,
     followersCount: Long,
     isMutating: Boolean,
+    openEditSheetSignal: Int = 0,
     onUpdateProfile: (
         handle: String,
         displayName: String,
         bio: String,
         avatarKey: String,
-        interests: List<String>
+        interests: List<String>,
+        avatarBase64: String?,
+        clearCustomAvatar: Boolean
     ) -> Unit,
     onPostClick: (RankedPost) -> Unit,
-    onSignOut: () -> Unit
+    onOpenConnections: (ProfileConnectionTab) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAnalytics: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(ProfileGridTab.MY_POSTS) }
     var showEditSheet by remember { mutableStateOf(false) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openEditSheetSignal) {
+        if (openEditSheetSignal > 0) {
+            showEditSheet = true
+        }
+    }
+
+    val quickAvatarPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isProcessingPhoto = true
+                val encoded = ImageHelper.encodeAvatarToCompactBase64(context, uri)
+                isProcessingPhoto = false
+                if (encoded != null) {
+                    onUpdateProfile(
+                        profile.handle,
+                        profile.displayName,
+                        profile.bio.orEmpty(),
+                        profile.avatarKey ?: AvatarStyle.CORAL.key,
+                        profile.interests,
+                        encoded,
+                        false
+                    )
+                }
+            }
+        }
+    }
 
     val displayedPosts = when (activeTab) {
         ProfileGridTab.MY_POSTS -> myPosts
@@ -121,7 +175,7 @@ fun ProfileScreen(
             .background(ObsidianBg)
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        // Top Bar
+        // Top Bar (TikTok-inspired creator header with Analytics & Settings)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -135,15 +189,30 @@ fun ProfileScreen(
                 color = MaterialTheme.colorScheme.onBackground,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(
-                onClick = onSignOut,
-                modifier = Modifier.testTag("sign_out_button")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                    contentDescription = "Sign out",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                IconButton(
+                    onClick = onOpenAnalytics,
+                    modifier = Modifier.testTag("open_analytics_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Analytics,
+                        contentDescription = "Video analytics",
+                        tint = NeonCyan
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("open_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings and privacy",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
             }
         }
 
@@ -161,11 +230,60 @@ fun ProfileScreen(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CreatorAvatar(
-                        avatarKey = profile.avatarKey,
-                        displayName = profile.displayName,
-                        size = 84.dp
-                    )
+                    // Tappable Avatar with camera badge to pick any photo from phone
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !isProcessingPhoto && !isMutating) {
+                                quickAvatarPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("profile_avatar_picker_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CreatorAvatar(
+                            avatarKey = profile.avatarKey,
+                            displayName = profile.displayName,
+                            size = 86.dp,
+                            avatarBase64 = profile.avatarBase64
+                        )
+                        if (isProcessingPhoto) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.6f),
+                                modifier = Modifier.size(86.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        color = NeonCyan,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = PulseCoral,
+                                border = BorderStroke(2.dp, ObsidianBg),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = "Change profile photo from phone",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = profile.displayName,
@@ -191,38 +309,87 @@ fun ProfileScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Stats Row
+                    // Interactive Stats Row (Followers, Following, Posts, Likes)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = SurfaceElevated,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                        border = BorderStroke(1.dp, BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 14.dp),
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            ProfileStatColumn("Posts", myPosts.size.toString())
-                            ProfileStatColumn("Followers", formatCompactCount(followersCount))
-                            ProfileStatColumn("Following", followingCount.toString())
-                            ProfileStatColumn("Likes", formatCompactCount(totalLikesReceived))
+                            ProfileStatColumn(
+                                label = "Posts",
+                                value = myPosts.size.toString(),
+                                onClick = { onOpenConnections(ProfileConnectionTab.POSTS) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stat_posts")
+                            )
+                            ProfileStatColumn(
+                                label = "Followers",
+                                value = formatCompactCount(followersCount),
+                                onClick = { onOpenConnections(ProfileConnectionTab.FOLLOWERS) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stat_followers")
+                            )
+                            ProfileStatColumn(
+                                label = "Following",
+                                value = followingCount.toString(),
+                                onClick = { onOpenConnections(ProfileConnectionTab.FOLLOWING) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stat_following")
+                            )
+                            ProfileStatColumn(
+                                label = "Likes",
+                                value = formatCompactCount(totalLikesReceived),
+                                onClick = { onOpenConnections(ProfileConnectionTab.LIKES) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("stat_likes")
+                            )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    OutlinedButton(
-                        onClick = { showEditSheet = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("edit_profile_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Edit Profile & Feed Interests")
+                        OutlinedButton(
+                            onClick = { showEditSheet = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_profile_button")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Edit Profile")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenAnalytics,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_analytics_pill_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Analytics,
+                                contentDescription = null,
+                                tint = NeonCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Analytics", color = NeonCyan)
+                        }
                     }
 
                     if (profile.interests.isNotEmpty()) {
@@ -343,8 +510,8 @@ fun ProfileScreen(
             profile = profile,
             isSaving = isMutating,
             onDismiss = { showEditSheet = false },
-            onSave = { handle, displayName, bio, avatarKey, interests ->
-                onUpdateProfile(handle, displayName, bio, avatarKey, interests)
+            onSave = { handle, displayName, bio, avatarKey, interests, avatarBase64, clearCustomAvatar ->
+                onUpdateProfile(handle, displayName, bio, avatarKey, interests, avatarBase64, clearCustomAvatar)
                 showEditSheet = false
             }
         )
@@ -352,8 +519,20 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileStatColumn(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ProfileStatColumn(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+    ) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleLarge,
@@ -374,14 +553,35 @@ private fun EditProfileModalSheet(
     profile: UserProfile,
     isSaving: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, List<String>) -> Unit
+    onSave: (String, String, String, String, List<String>, String?, Boolean) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var displayName by remember { mutableStateOf(profile.displayName) }
     var handle by remember { mutableStateOf(profile.handle) }
     var bio by remember { mutableStateOf(profile.bio ?: "") }
     var selectedAvatar by remember { mutableStateOf(AvatarStyle.fromKey(profile.avatarKey)) }
+    var customPhotoBase64 by remember { mutableStateOf(profile.avatarBase64) }
+    var clearCustomPhoto by remember { mutableStateOf(false) }
+    var isDecodingPhoto by remember { mutableStateOf(false) }
     val interests = remember { mutableStateListOf<String>().apply { addAll(profile.interests) } }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                isDecodingPhoto = true
+                val encoded = ImageHelper.encodeAvatarToCompactBase64(context, uri)
+                isDecodingPhoto = false
+                if (encoded != null) {
+                    customPhotoBase64 = encoded
+                    clearCustomPhoto = false
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -398,6 +598,66 @@ private fun EditProfileModalSheet(
             Text("Edit Profile & Interests", style = MaterialTheme.typography.titleLarge)
             Spacer(modifier = Modifier.height(14.dp))
 
+            // Custom Photo Picker Preview & Controls
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                CreatorAvatar(
+                    avatarKey = selectedAvatar.key,
+                    displayName = displayName,
+                    size = 64.dp,
+                    showStoryRing = true,
+                    avatarBase64 = customPhotoBase64
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isDecodingPhoto,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("pick_profile_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isDecodingPhoto) "Preparing photo..." else "Choose Photo from Phone")
+                    }
+                    if (customPhotoBase64 != null) {
+                        TextButton(
+                            onClick = {
+                                customPhotoBase64 = null
+                                clearCustomPhoto = true
+                            },
+                            modifier = Modifier.testTag("remove_profile_photo_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = null,
+                                tint = PulseCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Use preset avatar icon instead", color = PulseCoral)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Avatar Ring Style",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AvatarStyle.entries.forEach { style ->
                     val isSelected = style == selectedAvatar
@@ -468,10 +728,19 @@ private fun EditProfileModalSheet(
             Button(
                 onClick = {
                     if (handle.length >= 3 && displayName.trim().isNotEmpty()) {
-                        onSave(handle, displayName.trim(), bio.trim(), selectedAvatar.key, interests.toList())
+                        val newPhotoToWrite = if (customPhotoBase64 != profile.avatarBase64) customPhotoBase64 else null
+                        onSave(
+                            handle,
+                            displayName.trim(),
+                            bio.trim(),
+                            selectedAvatar.key,
+                            interests.toList(),
+                            newPhotoToWrite,
+                            clearCustomPhoto && newPhotoToWrite == null
+                        )
                     }
                 },
-                enabled = !isSaving && handle.length >= 3 && displayName.trim().isNotEmpty(),
+                enabled = !isSaving && !isDecodingPhoto && handle.length >= 3 && displayName.trim().isNotEmpty(),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = PulseCoral),
                 modifier = Modifier

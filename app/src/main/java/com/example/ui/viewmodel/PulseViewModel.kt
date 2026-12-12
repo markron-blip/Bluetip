@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.ComputedRoute
 import com.example.data.model.CreatorLocation
 import com.example.data.model.FeedMode
+import com.example.data.model.FollowerRef
 import com.example.data.model.FollowingRef
 import com.example.data.model.LikedPostRef
 import com.example.data.model.MediaType
@@ -126,6 +127,16 @@ class PulseViewModel(
 
     val followingRefsState: StateFlow<List<FollowingRef>> =
         repository.observeFollowingRefs(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val followersRefsState: StateFlow<List<FollowerRef>> =
+        repository.observeFollowersRefs(currentUserId)
             .catch { error ->
                 if (error is CancellationException &&
                     generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
@@ -296,11 +307,22 @@ class PulseViewModel(
         avatarKey: String,
         interests: List<String>,
         isNewProfile: Boolean,
+        avatarBase64: String? = null,
+        clearCustomAvatar: Boolean = false,
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isMutating.value = true
-            val result = repository.saveUserProfile(handle, displayName, bio, avatarKey, interests, isNewProfile)
+            val result = repository.saveUserProfile(
+                handle = handle,
+                displayName = displayName,
+                bio = bio,
+                avatarKey = avatarKey,
+                interests = interests,
+                isNewProfile = isNewProfile,
+                avatarBase64 = avatarBase64,
+                clearCustomAvatar = clearCustomAvatar
+            )
             _isMutating.value = false
             result.fold(
                 onSuccess = {
@@ -382,8 +404,11 @@ class PulseViewModel(
     }
 
     fun toggleFollow(targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) {
+        val myHandle = (userProfileState.value as? UiState.Success)?.data?.handle
+            ?.takeIf { it.length >= 3 }
+            ?: "creator_${currentUserId.take(6).lowercase()}"
         viewModelScope.launch {
-            val result = repository.toggleFollow(targetUserId, targetHandle, currentlyFollowing)
+            val result = repository.toggleFollow(targetUserId, targetHandle, myHandle, currentlyFollowing)
             result.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "Could not update follow status")
             }

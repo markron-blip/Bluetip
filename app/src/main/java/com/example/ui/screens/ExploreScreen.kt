@@ -225,7 +225,8 @@ private fun CreatorExplorePill(
             CreatorAvatar(
                 avatarKey = profile.avatarKey,
                 displayName = profile.displayName,
-                size = 38.dp
+                size = 38.dp,
+                avatarBase64 = profile.avatarBase64
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column {

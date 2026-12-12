@@ -89,6 +89,7 @@ import com.example.ui.theme.SurfaceElevated
 fun CommentsBottomSheet(
     post: Post,
     commentsState: UiState<List<PostComment>>,
+    avatarPhotoByUserId: Map<String, String> = emptyMap(),
     onDismiss: () -> Unit,
     onSendComment: (String) -> Unit
 ) {
@@ -163,7 +164,8 @@ fun CommentsBottomSheet(
                                             avatarKey = comment.authorAvatarKey,
                                             displayName = comment.authorHandle,
                                             size = 34.dp,
-                                            showStoryRing = false
+                                            showStoryRing = false,
+                                            avatarBase64 = avatarPhotoByUserId[comment.authorId]
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -261,7 +263,8 @@ fun CreatorProfileSheet(
                 CreatorAvatar(
                     avatarKey = profile.avatarKey,
                     displayName = profile.displayName,
-                    size = 64.dp
+                    size = 64.dp,
+                    avatarBase64 = profile.avatarBase64
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {

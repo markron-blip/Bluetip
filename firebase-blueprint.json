@@ -11,6 +11,7 @@
         "email": { "type": "string", "description": "Private Google account email." },
         "bio": { "type": "string", "description": "Short creator bio." },
         "avatarKey": { "type": "string", "description": "Selected avatar style key." },
+        "avatarBase64": { "type": "string", "description": "Optional compressed Base64 custom profile photo." },
         "interests": { "type": "array", "description": "Selected content interest categories." },
         "postsCount": { "type": "integer", "description": "Number of uploaded posts." },
         "totalLikesReceived": { "type": "integer", "description": "Total likes across user posts." },
@@ -29,6 +30,7 @@
         "displayName": { "type": "string", "description": "Creator display name." },
         "bio": { "type": "string", "description": "Creator bio." },
         "avatarKey": { "type": "string", "description": "Avatar style key." },
+        "avatarBase64": { "type": "string", "description": "Optional compressed Base64 custom profile photo." },
         "interests": { "type": "array", "description": "Creator interest tags." },
         "postsCount": { "type": "integer", "description": "Published posts count." },
         "followersCount": { "type": "integer", "description": "Followers count." },
@@ -127,6 +129,18 @@
       },
       "required": ["userId", "targetUserId", "targetHandle", "createdAt"]
     },
+    "FollowerRef": {
+      "title": "FollowerRef",
+      "description": "Public follower reference under a creator's profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "followerUserId": { "type": "string" },
+        "followerHandle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "followerUserId", "followerHandle", "createdAt"]
+    },
     "CreatorLocation": {
       "title": "CreatorLocation",
       "description": "Opt-in shared location pin for discovering nearby creators and computing routes.",
@@ -168,6 +182,10 @@
     "/public_profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Public creator profile without PII."
+    },
+    "/public_profiles/{userId}/followers/{followerUserId}": {
+      "schema": { "$ref": "#/entities/FollowerRef" },
+      "description": "Followers of this creator."
     },
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/Post" },

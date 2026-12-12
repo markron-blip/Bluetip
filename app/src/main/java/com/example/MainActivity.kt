@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -41,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,37 +65,50 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.R
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
 import com.example.data.model.RankedPost
 import com.example.data.model.UiState
 import com.example.data.repository.PulseRepository
+import com.example.domain.AnalyticsTimeframe
+import com.example.domain.CreatorAnalyticsEngine
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CommentsBottomSheet
+import com.example.ui.screens.ConnectionsSheet
 import com.example.ui.screens.CreatePostScreen
+import com.example.ui.screens.CreatorAnalyticsScreen
 import com.example.ui.screens.CreatorProfileSheet
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.OnboardingProfileScreen
 import com.example.ui.screens.PostDetailOverlay
+import com.example.ui.screens.ProfileConnectionTab
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PulseCoral
 import com.example.ui.theme.PulseReelTheme
 import com.example.ui.viewmodel.PulseViewModel
+import com.example.util.ImageHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 const val ROUTE_FEED = "feed"
 const val ROUTE_EXPLORE = "explore"
 const val ROUTE_CREATE = "create"
 const val ROUTE_MAP = "map"
 const val ROUTE_PROFILE = "profile"
+const val ROUTE_SETTINGS = "settings"
+const val ROUTE_ANALYTICS = "analytics"
+
+private const val PREFS_NAME = "bluetip_prefs"
+private const val KEY_AUTO_PLAY = "auto_play_reels"
+private const val KEY_DATA_SAVER = "data_saver"
 
 private data class NavTabItem(
     val route: String,
@@ -141,6 +157,7 @@ private fun AuthenticatedPulseShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val prefs = remember(context) { context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }
 
     val viewModel: PulseViewModel = viewModel(
         key = currentUserId,
@@ -166,6 +183,7 @@ private fun AuthenticatedPulseShell(
     val likedRefs by viewModel.likedRefsState.collectAsStateWithLifecycle()
     val savedRefs by viewModel.savedRefsState.collectAsStateWithLifecycle()
     val followingRefs by viewModel.followingRefsState.collectAsStateWithLifecycle()
+    val followersRefs by viewModel.followersRefsState.collectAsStateWithLifecycle()
     val activeCommentsPostId by viewModel.activeCommentsPostId.collectAsStateWithLifecycle()
     val activeCommentsState by viewModel.activeCommentsState.collectAsStateWithLifecycle()
     val sharedCreatorLocations by viewModel.sharedCreatorLocationsState.collectAsStateWithLifecycle()
@@ -175,6 +193,10 @@ private fun AuthenticatedPulseShell(
     val selectedTravelMode by viewModel.selectedTravelMode.collectAsStateWithLifecycle()
     val activeRouteState by viewModel.activeRouteState.collectAsStateWithLifecycle()
     val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
+
+    var autoPlayReels by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO_PLAY, true)) }
+    var dataSaverEnabled by remember { mutableStateOf(prefs.getBoolean(KEY_DATA_SAVER, false)) }
+    var cacheSizeBytes by remember { mutableLongStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
@@ -197,7 +219,6 @@ private fun AuthenticatedPulseShell(
         is UiState.Success -> {
             val profile = pState.data
             if (profile == null) {
-                // First-time Google user completes Sign-Up onboarding (@handle + interests)
                 OnboardingProfileScreen(
                     suggestedName = suggestedName,
                     suggestedEmail = suggestedEmail,
@@ -223,6 +244,14 @@ private fun AuthenticatedPulseShell(
 
                 var inspectedCreatorId by remember { mutableStateOf<String?>(null) }
                 var detailPostId by remember { mutableStateOf<String?>(null) }
+                var connectionsInitialTab by remember { mutableStateOf<ProfileConnectionTab?>(null) }
+                var openEditProfileSignal by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(currentRoute) {
+                    if (currentRoute == ROUTE_SETTINGS) {
+                        cacheSizeBytes = ImageHelper.computeCacheSizeBytes(context)
+                    }
+                }
 
                 val allRankedPosts = remember(feedState, explorePosts) {
                     (feedState as? UiState.Success)?.data ?: explorePosts
@@ -230,6 +259,34 @@ private fun AuthenticatedPulseShell(
                 val likedIds = remember(likedRefs) { likedRefs.map { it.postId }.toSet() }
                 val savedIds = remember(savedRefs) { savedRefs.map { it.postId }.toSet() }
                 val followingIds = remember(followingRefs) { followingRefs.map { it.targetUserId }.toSet() }
+                val avatarPhotoByUserId = remember(publicProfiles, profile, currentUserId) {
+                    buildMap {
+                        publicProfiles.forEach { pub ->
+                            if (!pub.avatarBase64.isNullOrBlank()) {
+                                put(pub.userId, pub.avatarBase64)
+                            }
+                        }
+                        if (!profile.avatarBase64.isNullOrBlank()) {
+                            put(currentUserId, profile.avatarBase64)
+                        }
+                    }
+                }
+                val myPosts = remember(explorePosts, currentUserId) {
+                    explorePosts.filter { it.post.authorId == currentUserId }
+                }
+                val likedPosts = remember(explorePosts, likedIds) {
+                    explorePosts.filter { it.post.id in likedIds }
+                }
+                val savedPosts = remember(explorePosts, savedIds) {
+                    explorePosts.filter { it.post.id in savedIds }
+                }
+                val myPublicProfile = remember(publicProfiles, currentUserId) {
+                    publicProfiles.firstOrNull { it.userId == currentUserId }
+                }
+                val displayedFollowersCount = maxOf(
+                    myPublicProfile?.followersCount ?: 0L,
+                    followersRefs.size.toLong()
+                )
 
                 val tabs = remember {
                     listOf(
@@ -241,6 +298,14 @@ private fun AuthenticatedPulseShell(
                     )
                 }
 
+                val showNavChrome = currentRoute in setOf(
+                    ROUTE_FEED,
+                    ROUTE_EXPLORE,
+                    ROUTE_CREATE,
+                    ROUTE_MAP,
+                    ROUTE_PROFILE
+                )
+
                 val navigateToTab: (String) -> Unit = { route ->
                     navController.navigate(route) {
                         popUpTo(ROUTE_FEED) { saveState = true }
@@ -249,7 +314,7 @@ private fun AuthenticatedPulseShell(
                     }
                 }
 
-                if (currentRoute != ROUTE_FEED) {
+                if (showNavChrome && currentRoute != ROUTE_FEED) {
                     BackHandler { navigateToTab(ROUTE_FEED) }
                 }
 
@@ -261,7 +326,7 @@ private fun AuthenticatedPulseShell(
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
                         bottomBar = {
-                            if (!useNavRail) {
+                            if (showNavChrome && !useNavRail) {
                                 NavigationBar(
                                     containerColor = MidnightSurface,
                                     windowInsets = WindowInsets.navigationBars
@@ -297,7 +362,7 @@ private fun AuthenticatedPulseShell(
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            if (useNavRail) {
+                            if (showNavChrome && useNavRail) {
                                 NavigationRail(
                                     containerColor = MidnightSurface,
                                     modifier = Modifier.fillMaxHeight()
@@ -354,7 +419,9 @@ private fun AuthenticatedPulseShell(
                                         },
                                         onToggleFollow = viewModel::toggleFollow,
                                         onCreatePostClick = { navigateToTab(ROUTE_CREATE) },
-                                        onSeedStarterPosts = viewModel::seedStarterPosts
+                                        onSeedStarterPosts = viewModel::seedStarterPosts,
+                                        avatarPhotoByUserId = avatarPhotoByUserId,
+                                        autoPlayReels = autoPlayReels
                                     )
                                 }
 
@@ -421,42 +488,122 @@ private fun AuthenticatedPulseShell(
                                 }
 
                                 composable(ROUTE_PROFILE) {
-                                    val myPosts = remember(explorePosts, currentUserId) {
-                                        explorePosts.filter { it.post.authorId == currentUserId }
-                                    }
-                                    val likedPosts = remember(explorePosts, likedIds) {
-                                        explorePosts.filter { it.post.id in likedIds }
-                                    }
-                                    val savedPosts = remember(explorePosts, savedIds) {
-                                        explorePosts.filter { it.post.id in savedIds }
-                                    }
-                                    val myPublicProfile = remember(publicProfiles, currentUserId) {
-                                        publicProfiles.firstOrNull { it.userId == currentUserId }
-                                    }
                                     ProfileScreen(
                                         profile = profile,
                                         myPosts = myPosts,
                                         likedPosts = likedPosts,
                                         savedPosts = savedPosts,
                                         followingCount = followingIds.size,
-                                        followersCount = myPublicProfile?.followersCount ?: 0L,
+                                        followersCount = displayedFollowersCount,
                                         isMutating = isMutating,
-                                        onUpdateProfile = { handle, displayName, bio, avatarKey, interests ->
+                                        openEditSheetSignal = openEditProfileSignal,
+                                        onUpdateProfile = { handle, displayName, bio, avatarKey, interests, avatarBase64, clearCustomAvatar ->
                                             viewModel.saveUserProfile(
                                                 handle = handle,
                                                 displayName = displayName,
                                                 bio = bio,
                                                 avatarKey = avatarKey,
                                                 interests = interests,
-                                                isNewProfile = false
+                                                isNewProfile = false,
+                                                avatarBase64 = avatarBase64,
+                                                clearCustomAvatar = clearCustomAvatar
                                             )
                                         },
                                         onPostClick = { ranked -> detailPostId = ranked.post.id },
+                                        onOpenConnections = { tab -> connectionsInitialTab = tab },
+                                        onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                                        onOpenAnalytics = { navController.navigate(ROUTE_ANALYTICS) }
+                                    )
+                                }
+
+                                composable(ROUTE_SETTINGS) {
+                                    val summary = remember(myPosts, displayedFollowersCount, followingIds.size) {
+                                        CreatorAnalyticsEngine.compute(
+                                            posts = myPosts.map { it.post },
+                                            followersCount = displayedFollowersCount,
+                                            followingCount = followingIds.size,
+                                            timeframe = AnalyticsTimeframe.ALL_TIME
+                                        )
+                                    }
+                                    SettingsScreen(
+                                        profile = profile,
+                                        analyticsSummary = summary,
+                                        autoPlayReels = autoPlayReels,
+                                        dataSaverEnabled = dataSaverEnabled,
+                                        cacheSizeBytes = cacheSizeBytes,
+                                        onToggleAutoPlay = { enabled ->
+                                            autoPlayReels = enabled
+                                            prefs.edit().putBoolean(KEY_AUTO_PLAY, enabled).apply()
+                                        },
+                                        onToggleDataSaver = { enabled ->
+                                            dataSaverEnabled = enabled
+                                            prefs.edit().putBoolean(KEY_DATA_SAVER, enabled).apply()
+                                        },
+                                        onClearCache = {
+                                            scope.launch {
+                                                val clearedBytes = ImageHelper.clearAppCache(context)
+                                                cacheSizeBytes = ImageHelper.computeCacheSizeBytes(context)
+                                                val clearedMb = clearedBytes / (1024.0 * 1024.0)
+                                                snackbarHostState.showSnackbar(
+                                                    if (clearedBytes > 0L) String.format("Cleared %.1f MB of cache", clearedMb.coerceAtLeast(0.1))
+                                                    else "Cache is already clean"
+                                                )
+                                            }
+                                        },
+                                        onOpenAnalytics = { navController.navigate(ROUTE_ANALYTICS) },
+                                        onOpenEditProfile = {
+                                            openEditProfileSignal++
+                                            navController.popBackStack()
+                                        },
+                                        onOpenConnections = {
+                                            connectionsInitialTab = ProfileConnectionTab.FOLLOWERS
+                                        },
+                                        onBack = { navController.popBackStack() },
                                         onSignOut = { signOutUser(credentialManager, scope) }
+                                    )
+                                }
+
+                                composable(ROUTE_ANALYTICS) {
+                                    CreatorAnalyticsScreen(
+                                        posts = myPosts,
+                                        followersCount = displayedFollowersCount,
+                                        followingCount = followingIds.size,
+                                        onPostClick = { ranked -> detailPostId = ranked.post.id },
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
                             }
                         }
+                    }
+
+                    // Tabbed Followers / Following / Posts / Likes sheet
+                    val activeConnectionsTab = connectionsInitialTab
+                    if (activeConnectionsTab != null) {
+                        ConnectionsSheet(
+                            initialTab = activeConnectionsTab,
+                            profile = profile,
+                            followersRefs = followersRefs,
+                            followingRefs = followingRefs,
+                            publicProfiles = publicProfiles,
+                            myPosts = myPosts,
+                            likedPosts = likedPosts,
+                            followersCount = displayedFollowersCount,
+                            followingIds = followingIds,
+                            onDismiss = { connectionsInitialTab = null },
+                            onToggleFollow = viewModel::toggleFollow,
+                            onOpenCreatorProfile = { uid ->
+                                connectionsInitialTab = null
+                                if (uid == currentUserId) {
+                                    navigateToTab(ROUTE_PROFILE)
+                                } else {
+                                    inspectedCreatorId = uid
+                                }
+                            },
+                            onOpenPost = { ranked ->
+                                connectionsInitialTab = null
+                                detailPostId = ranked.post.id
+                            }
+                        )
                     }
 
                     // Full-screen post detail modal overlay
@@ -525,6 +672,7 @@ private fun AuthenticatedPulseShell(
                         CommentsBottomSheet(
                             post = commentsPost,
                             commentsState = activeCommentsState,
+                            avatarPhotoByUserId = avatarPhotoByUserId,
                             onDismiss = viewModel::closeComments,
                             onSendComment = { text -> viewModel.addComment(commentsPost, text) }
                         )
