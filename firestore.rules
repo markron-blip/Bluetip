@@ -123,6 +123,22 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidCreatorLocation(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.handle is string && data.handle.size() >= 3 && data.handle.size() <= 24 &&
+             data.handle.matches('^[a-z0-9_]+$') &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             (!('avatarKey' in data) || (data.avatarKey is string && data.avatarKey.size() <= 64)) &&
+             isBoundedStringList(data.interests, 10) &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             (!('cityLabel' in data) || (data.cityLabel is string && data.cityLabel.size() <= 80)) &&
+             (!('statusMessage' in data) || (data.statusMessage is string && data.statusMessage.size() <= 100)) &&
+             (!('approximateOnly' in data) || data.approximateOnly is bool) &&
+             data.sharingLocation is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // --- PRIVATE USER PROFILE & USER-SCOPED SUBCOLLECTIONS ---
 
     match /users/{userId} {
@@ -307,6 +323,31 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(postId) && isValidId(commentId) && existing().authorId == request.auth.uid;
       }
+    }
+
+    // --- OPT-IN CREATOR LOCATIONS (NEARBY DISCOVERY & ROUTES) ---
+
+    match /creator_locations/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) &&
+                    (existing().sharingLocation == true || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.sharingLocation == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['userId', 'handle', 'displayName', 'interests', 'latitude', 'longitude', 'sharingLocation', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'handle', 'displayName', 'avatarKey', 'interests', 'latitude', 'longitude', 'cityLabel', 'statusMessage', 'approximateOnly', 'sharingLocation', 'updatedAt']) &&
+                       isValidCreatorLocation(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().keys().hasAll(['userId', 'handle', 'displayName', 'interests', 'latitude', 'longitude', 'sharingLocation', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'handle', 'displayName', 'avatarKey', 'interests', 'latitude', 'longitude', 'cityLabel', 'statusMessage', 'approximateOnly', 'sharingLocation', 'updatedAt']) &&
+                       isValidCreatorLocation(incoming());
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
   }
 }

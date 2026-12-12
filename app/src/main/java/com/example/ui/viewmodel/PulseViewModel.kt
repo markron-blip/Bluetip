@@ -3,6 +3,8 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.ComputedRoute
+import com.example.data.model.CreatorLocation
 import com.example.data.model.FeedMode
 import com.example.data.model.FollowingRef
 import com.example.data.model.LikedPostRef
@@ -11,11 +13,15 @@ import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PublicProfile
 import com.example.data.model.RankedPost
+import com.example.data.model.RouteTravelMode
 import com.example.data.model.SavedPostRef
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.PulseRepository
 import com.example.domain.FeedRankingEngine
+import com.example.location.LocationHelper
+import com.example.location.RoutesApiClient
+import com.google.android.gms.maps.model.LatLng
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -54,6 +60,18 @@ class PulseViewModel(
 
     private val _isMutating = MutableStateFlow(false)
     val isMutating: StateFlow<Boolean> = _isMutating.asStateFlow()
+
+    private val _myDeviceLatLng = MutableStateFlow<LatLng?>(null)
+    val myDeviceLatLng: StateFlow<LatLng?> = _myDeviceLatLng.asStateFlow()
+
+    private val _selectedMapCreatorId = MutableStateFlow<String?>(null)
+    val selectedMapCreatorId: StateFlow<String?> = _selectedMapCreatorId.asStateFlow()
+
+    private val _selectedTravelMode = MutableStateFlow(RouteTravelMode.WALK)
+    val selectedTravelMode: StateFlow<RouteTravelMode> = _selectedTravelMode.asStateFlow()
+
+    private val _activeRouteState = MutableStateFlow<UiState<ComputedRoute>?>(null)
+    val activeRouteState: StateFlow<UiState<ComputedRoute>?> = _activeRouteState.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
@@ -125,6 +143,27 @@ class PulseViewModel(
                 emit(emptyList())
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val sharedCreatorLocationsState: StateFlow<List<CreatorLocation>> =
+        repository.observeSharedCreatorLocations()
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                Log.w(TAG, "Error observing creator locations", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val mySharedLocationState: StateFlow<CreatorLocation?> =
+        repository.observeMySharedLocation(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                emit(null)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
     val rankedFeedState: StateFlow<UiState<List<RankedPost>>> = combine(
         rawPostsState,
@@ -309,7 +348,7 @@ class PulseViewModel(
             _isMutating.value = false
             result.fold(
                 onSuccess = {
-                    _events.tryEmit("Published to PulseReel!")
+                    _events.tryEmit("Published to Bluetip!")
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -387,6 +426,111 @@ class PulseViewModel(
             result.fold(
                 onSuccess = { _events.tryEmit("Starter community reels added!") },
                 onFailure = { err -> _events.tryEmit(err.localizedMessage ?: "Could not load starter posts") }
+            )
+        }
+    }
+
+    fun setDeviceLatLng(latLng: LatLng?) {
+        _myDeviceLatLng.value = latLng
+    }
+
+    fun selectCreatorOnMap(userId: String?) {
+        _selectedMapCreatorId.value = userId
+        if (userId == null) {
+            _activeRouteState.value = null
+        }
+    }
+
+    fun setRouteTravelMode(mode: RouteTravelMode) {
+        _selectedTravelMode.value = mode
+    }
+
+    fun clearActiveRoute() {
+        _activeRouteState.value = null
+    }
+
+    fun shareMyLocation(
+        rawLatLng: LatLng,
+        cityLabel: String?,
+        statusMessage: String?,
+        approximateOnly: Boolean
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile == null) {
+            _events.tryEmit("Complete your profile before sharing your location.")
+            return
+        }
+        val (lat, lng) = if (approximateOnly) {
+            LocationHelper.roundApproximate(rawLatLng.latitude, rawLatLng.longitude)
+        } else {
+            rawLatLng.latitude to rawLatLng.longitude
+        }
+        _myDeviceLatLng.value = rawLatLng
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.publishSharedLocation(
+                profile = profile,
+                latitude = lat,
+                longitude = lng,
+                cityLabel = cityLabel,
+                statusMessage = statusMessage,
+                approximateOnly = approximateOnly
+            )
+            _isMutating.value = false
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit(
+                        if (approximateOnly) "Sharing approximate neighborhood pin"
+                        else "Live pin shared with Bluetip creators"
+                    )
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Failed to share location")
+                }
+            )
+        }
+    }
+
+    fun stopSharingLocation() {
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.stopSharingLocation()
+            _isMutating.value = false
+            result.fold(
+                onSuccess = { _events.tryEmit("Location sharing paused") },
+                onFailure = { err -> _events.tryEmit(err.localizedMessage ?: "Could not stop location sharing") }
+            )
+        }
+    }
+
+    fun computeRouteToCreator(
+        creator: CreatorLocation,
+        travelMode: RouteTravelMode = _selectedTravelMode.value
+    ) {
+        val origin = _myDeviceLatLng.value ?: mySharedLocationState.value?.let {
+            LatLng(it.latitude, it.longitude)
+        }
+        if (origin == null) {
+            _activeRouteState.value = UiState.Error("Enable location access or share your pin to calculate a route.")
+            return
+        }
+        _selectedMapCreatorId.value = creator.userId
+        _selectedTravelMode.value = travelMode
+        _activeRouteState.value = UiState.Loading
+
+        viewModelScope.launch {
+            val result = RoutesApiClient.computeRoute(
+                origin = origin,
+                destinationUserId = creator.userId,
+                destinationHandle = creator.handle,
+                destination = LatLng(creator.latitude, creator.longitude),
+                travelMode = travelMode
+            )
+            _activeRouteState.value = result.fold(
+                onSuccess = { UiState.Success(it) },
+                onFailure = { err ->
+                    UiState.Error(err.localizedMessage ?: "Unable to calculate route.")
+                }
             )
         }
     }

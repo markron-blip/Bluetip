@@ -17,10 +17,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,6 +74,7 @@ import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.CreatorProfileSheet
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FeedScreen
+import com.example.ui.screens.MapScreen
 import com.example.ui.screens.OnboardingProfileScreen
 import com.example.ui.screens.PostDetailOverlay
 import com.example.ui.screens.ProfileScreen
@@ -88,6 +91,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 const val ROUTE_FEED = "feed"
 const val ROUTE_EXPLORE = "explore"
 const val ROUTE_CREATE = "create"
+const val ROUTE_MAP = "map"
 const val ROUTE_PROFILE = "profile"
 
 private data class NavTabItem(
@@ -164,6 +168,12 @@ private fun AuthenticatedPulseShell(
     val followingRefs by viewModel.followingRefsState.collectAsStateWithLifecycle()
     val activeCommentsPostId by viewModel.activeCommentsPostId.collectAsStateWithLifecycle()
     val activeCommentsState by viewModel.activeCommentsState.collectAsStateWithLifecycle()
+    val sharedCreatorLocations by viewModel.sharedCreatorLocationsState.collectAsStateWithLifecycle()
+    val mySharedLocation by viewModel.mySharedLocationState.collectAsStateWithLifecycle()
+    val myDeviceLatLng by viewModel.myDeviceLatLng.collectAsStateWithLifecycle()
+    val selectedMapCreatorId by viewModel.selectedMapCreatorId.collectAsStateWithLifecycle()
+    val selectedTravelMode by viewModel.selectedTravelMode.collectAsStateWithLifecycle()
+    val activeRouteState by viewModel.activeRouteState.collectAsStateWithLifecycle()
     val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -226,6 +236,7 @@ private fun AuthenticatedPulseShell(
                         NavTabItem(ROUTE_FEED, "Feed", Icons.Filled.Home, Icons.Outlined.Home, "nav_feed"),
                         NavTabItem(ROUTE_EXPLORE, "Explore", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
                         NavTabItem(ROUTE_CREATE, "Create", Icons.Filled.AddBox, Icons.Outlined.AddBox, "nav_create"),
+                        NavTabItem(ROUTE_MAP, "Map", Icons.Filled.Map, Icons.Outlined.Map, "nav_map"),
                         NavTabItem(ROUTE_PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person, "nav_profile")
                     )
                 }
@@ -384,6 +395,31 @@ private fun AuthenticatedPulseShell(
                                     )
                                 }
 
+                                composable(ROUTE_MAP) {
+                                    MapScreen(
+                                        currentUserId = currentUserId,
+                                        sharedCreators = sharedCreatorLocations,
+                                        mySharedLocation = mySharedLocation,
+                                        myDeviceLatLng = myDeviceLatLng,
+                                        selectedCreatorId = selectedMapCreatorId,
+                                        selectedTravelMode = selectedTravelMode,
+                                        activeRouteState = activeRouteState,
+                                        followingIds = followingIds,
+                                        isMutating = isMutating,
+                                        onDeviceLatLngUpdated = viewModel::setDeviceLatLng,
+                                        onShareLocation = viewModel::shareMyLocation,
+                                        onStopSharingLocation = viewModel::stopSharingLocation,
+                                        onSelectCreator = viewModel::selectCreatorOnMap,
+                                        onSelectTravelMode = viewModel::setRouteTravelMode,
+                                        onComputeRoute = viewModel::computeRouteToCreator,
+                                        onClearRoute = viewModel::clearActiveRoute,
+                                        onOpenCreatorProfile = { uid ->
+                                            if (uid == currentUserId) navigateToTab(ROUTE_PROFILE)
+                                            else inspectedCreatorId = uid
+                                        }
+                                    )
+                                }
+
                                 composable(ROUTE_PROFILE) {
                                     val myPosts = remember(explorePosts, currentUserId) {
                                         explorePosts.filter { it.post.authorId == currentUserId }
@@ -447,11 +483,22 @@ private fun AuthenticatedPulseShell(
                         val creatorPosts = remember(explorePosts, activeCreator.userId) {
                             explorePosts.filter { it.post.authorId == activeCreator.userId }
                         }
+                        val creatorLocation = remember(sharedCreatorLocations, activeCreator.userId) {
+                            sharedCreatorLocations.firstOrNull { it.userId == activeCreator.userId }
+                        }
                         CreatorProfileSheet(
                             profile = activeCreator,
                             creatorPosts = creatorPosts,
                             isOwnProfile = activeCreator.userId == currentUserId,
                             isFollowing = activeCreator.userId in followingIds,
+                            sharedLocation = creatorLocation,
+                            onRouteToCreator = creatorLocation?.let { loc ->
+                                {
+                                    inspectedCreatorId = null
+                                    viewModel.selectCreatorOnMap(loc.userId)
+                                    navigateToTab(ROUTE_MAP)
+                                }
+                            },
                             onDismiss = { inspectedCreatorId = null },
                             onToggleFollow = {
                                 viewModel.toggleFollow(

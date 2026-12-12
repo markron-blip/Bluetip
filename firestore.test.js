@@ -49,6 +49,7 @@ test("Unauthenticated users are denied on all collections", async () => {
   await assertFails(unauthDb.collection("posts").where("visibility", "==", "public").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("public_profiles").where("visibility", "==", "public").get());
+  await assertFails(unauthDb.collection("creator_locations").where("sharingLocation", "==", true).get());
 });
 
 test("User profile PII isolation and partial update enforcement", async () => {
@@ -262,4 +263,60 @@ test("Atomic follow / unfollow updates public_profiles followersCount", async ()
     updatedAt: pastDate(1000),
   });
   await assertSucceeds(followBatch.commit());
+});
+
+test("Creator location sharing opt-in, privacy filtering, and ownership enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(2000);
+
+  // Invalid coordinates must be rejected
+  await assertFails(
+    aliceDb.collection("creator_locations").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      handle: "alice_creates",
+      displayName: "Alice",
+      interests: ["Photography"],
+      latitude: 120.0,
+      longitude: -122.4194,
+      sharingLocation: true,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice opts in to share location
+  await assertSucceeds(
+    aliceDb.collection("creator_locations").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      handle: "alice_creates",
+      displayName: "Alice",
+      avatarKey: "avatar_coral",
+      interests: ["Photography", "Travel"],
+      latitude: 37.7749,
+      longitude: -122.4194,
+      cityLabel: "San Francisco",
+      statusMessage: "Golden hour photo walk",
+      approximateOnly: false,
+      sharingLocation: true,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot impersonate or overwrite Alice's location
+  await assertFails(
+    bobDb.collection("creator_locations").doc(ALICE_UID).update({
+      statusMessage: "Hijacked",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Aligned query succeeds; unfiltered list fails
+  await assertSucceeds(bobDb.collection("creator_locations").where("sharingLocation", "==", true).get());
+  await assertFails(bobDb.collection("creator_locations").get());
+
+  // Bob cannot delete Alice's location
+  await assertFails(bobDb.collection("creator_locations").doc(ALICE_UID).delete());
+
+  // Alice can turn off location sharing by deleting her pin
+  await assertSucceeds(aliceDb.collection("creator_locations").doc(ALICE_UID).delete());
 });

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.AlertDialog
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CreatorLocation
 import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PublicProfile
@@ -233,6 +235,8 @@ fun CreatorProfileSheet(
     creatorPosts: List<RankedPost>,
     isOwnProfile: Boolean,
     isFollowing: Boolean,
+    sharedLocation: CreatorLocation? = null,
+    onRouteToCreator: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onToggleFollow: () -> Unit,
     onPostClick: (RankedPost) -> Unit
@@ -307,6 +311,32 @@ fun CreatorProfileSheet(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+            }
+
+            if (sharedLocation != null && onRouteToCreator != null && !isOwnProfile) {
+                Spacer(modifier = Modifier.height(10.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onRouteToCreator,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("creator_sheet_route_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Directions,
+                        contentDescription = null,
+                        tint = NeonCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = buildString {
+                            append("Find & Route on Map")
+                            sharedLocation.cityLabel?.let { append(" ($it)") }
+                        },
+                        color = NeonCyan
+                    )
+                }
             }
 
             if (profile.interests.isNotEmpty()) {

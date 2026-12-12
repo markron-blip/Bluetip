@@ -210,6 +210,50 @@ data class FollowingRef(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CreatorLocation(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val handle: String = "",
+    val displayName: String = "",
+    val avatarKey: String? = null,
+    val interests: List<String> = emptyList(),
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val cityLabel: String? = null,
+    val statusMessage: String? = null,
+    val approximateOnly: Boolean = false,
+    val sharingLocation: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+enum class RouteTravelMode(
+    val apiValue: String,
+    val mapsIntentMode: String,
+    val label: String
+) {
+    WALK("WALK", "w", "Walk"),
+    DRIVE("DRIVE", "d", "Drive"),
+    TWO_WHEELER("TWO_WHEELER", "d", "Moto"),
+    TRANSIT("TRANSIT", "r", "Transit")
+}
+
+data class RouteStep(
+    val instruction: String,
+    val distanceMeters: Int
+)
+
+data class ComputedRoute(
+    val destinationUserId: String,
+    val destinationHandle: String,
+    val travelMode: RouteTravelMode,
+    val distanceMeters: Int,
+    val durationSeconds: Long,
+    val points: List<Pair<Double, Double>>,
+    val steps: List<RouteStep>
+)
+
 data class RankedPost(
     val post: Post,
     val totalScore: Double,

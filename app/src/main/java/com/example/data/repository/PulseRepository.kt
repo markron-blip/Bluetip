@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.error.OperationType
 import com.example.data.error.handleFirestoreError
+import com.example.data.model.CreatorLocation
 import com.example.data.model.FollowingRef
 import com.example.data.model.LikedPostRef
 import com.example.data.model.MediaType
@@ -102,6 +103,35 @@ class PulseRepository(
                     snapshot.toObjects(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 }
                 .wrapFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeSharedCreatorLocations(): Flow<List<CreatorLocation>> = flow {
+        val uid = requireUserId()
+        val path = "creator_locations"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("sharingLocation", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CreatorLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeMySharedLocation(userId: String): Flow<CreatorLocation?> = flow {
+        require(userId.isNotBlank()) { "userId must not be blank" }
+        val path = "creator_locations/$userId"
+        emitAll(
+            db.collection("creator_locations").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(CreatorLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .wrapFirestoreErrors(OperationType.GET, path, userId)
         )
     }
 
@@ -502,6 +532,64 @@ class PulseRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishSharedLocation(
+        profile: UserProfile,
+        latitude: Double,
+        longitude: Double,
+        cityLabel: String?,
+        statusMessage: String?,
+        approximateOnly: Boolean
+    ): Result<Unit> {
+        var path = "creator_locations/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                "Invalid GPS coordinates."
+            }
+            path = "creator_locations/$uid"
+            val cleanCity = cityLabel?.trim()?.take(80)?.ifEmpty { null }
+            val cleanStatus = statusMessage?.trim()?.take(100)?.ifEmpty { null }
+
+            val payload = mapOf(
+                "userId" to uid,
+                "handle" to profile.handle,
+                "displayName" to profile.displayName,
+                "avatarKey" to profile.avatarKey,
+                "interests" to profile.interests.take(10),
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "cityLabel" to cleanCity,
+                "statusMessage" to cleanStatus,
+                "approximateOnly" to approximateOnly,
+                "sharingLocation" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            db.collection("creator_locations").document(uid).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun stopSharingLocation(): Result<Unit> {
+        var path = "creator_locations/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            path = "creator_locations/$uid"
+            db.collection("creator_locations").document(uid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

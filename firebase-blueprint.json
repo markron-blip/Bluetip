@@ -126,6 +126,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "targetUserId", "targetHandle", "createdAt"]
+    },
+    "CreatorLocation": {
+      "title": "CreatorLocation",
+      "description": "Opt-in shared location pin for discovering nearby creators and computing routes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the creator." },
+        "handle": { "type": "string", "description": "Creator handle." },
+        "displayName": { "type": "string", "description": "Creator display name." },
+        "avatarKey": { "type": "string", "description": "Creator avatar style key." },
+        "interests": { "type": "array", "description": "Creator interest tags." },
+        "latitude": { "type": "number", "description": "Shared latitude in decimal degrees." },
+        "longitude": { "type": "number", "description": "Shared longitude in decimal degrees." },
+        "cityLabel": { "type": "string", "description": "Human-readable neighborhood or city label." },
+        "statusMessage": { "type": "string", "description": "Short meetup or activity status note." },
+        "approximateOnly": { "type": "boolean", "description": "Whether coordinates are rounded for neighborhood privacy." },
+        "sharingLocation": { "type": "boolean", "description": "Opt-in visibility flag for nearby discovery." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last location update timestamp." }
+      },
+      "required": ["userId", "handle", "displayName", "interests", "latitude", "longitude", "sharingLocation", "updatedAt"]
     }
   },
   "firestore": {
@@ -160,6 +180,10 @@
     "/posts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/PostComment" },
       "description": "Comments under each post."
+    },
+    "/creator_locations/{userId}": {
+      "schema": { "$ref": "#/entities/CreatorLocation" },
+      "description": "Opt-in shared creator locations for nearby discovery and routing."
     }
   }
 }
