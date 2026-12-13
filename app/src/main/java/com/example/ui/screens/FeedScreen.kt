@@ -32,11 +32,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -88,6 +91,7 @@ fun FeedScreen(
     onOpenComments: (String) -> Unit,
     onOpenCreatorProfile: (String) -> Unit,
     onToggleFollow: (targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) -> Unit,
+    onDeletePost: (String) -> Unit = {},
     onCreatePostClick: () -> Unit,
     onSeedStarterPosts: () -> Unit,
     avatarPhotoByUserId: Map<String, String> = emptyMap(),
@@ -95,6 +99,7 @@ fun FeedScreen(
 ) {
     val context = LocalContext.current
     var inspectedPost by remember { mutableStateOf<RankedPost?>(null) }
+    var pendingDeletePost by remember { mutableStateOf<RankedPost?>(null) }
 
     Box(
         modifier = Modifier
@@ -168,6 +173,7 @@ fun FeedScreen(
                                 }
                                 context.startActivity(Intent.createChooser(sendIntent, "Share post"))
                             },
+                            onDeleteClick = { pendingDeletePost = item },
                             onInspectRanking = { inspectedPost = item }
                         )
                     }
@@ -190,6 +196,29 @@ fun FeedScreen(
         RankingBreakdownDialog(
             rankedPost = post,
             onDismiss = { inspectedPost = null }
+        )
+    }
+
+    pendingDeletePost?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePost = null },
+            title = { Text("Delete this post?") },
+            text = { Text("This will permanently remove your post from the public feed.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeletePost(target.post.id)
+                        pendingDeletePost = null
+                    }
+                ) {
+                    Text("Delete", color = PulseCoral, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeletePost = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
@@ -252,6 +281,7 @@ private fun ReelFeedPage(
     onCreatorClick: () -> Unit,
     onFollowClick: () -> Unit,
     onShareClick: () -> Unit,
+    onDeleteClick: () -> Unit,
     onInspectRanking: () -> Unit
 ) {
     val post = rankedPost.post
@@ -399,18 +429,43 @@ private fun ReelFeedPage(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onCreatorClick)
-                        .testTag("rail_avatar_${post.id}")
+                    contentAlignment = Alignment.BottomCenter,
+                    modifier = Modifier.padding(bottom = if (!isOwnPost && !rankedPost.followingAuthor) 8.dp else 0.dp)
                 ) {
-                    CreatorAvatar(
-                        avatarKey = post.authorAvatarKey,
-                        displayName = post.authorDisplayName,
-                        size = 46.dp,
-                        showStoryRing = true,
-                        avatarBase64 = avatarPhotoBase64
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onCreatorClick)
+                            .testTag("rail_avatar_${post.id}")
+                    ) {
+                        CreatorAvatar(
+                            avatarKey = post.authorAvatarKey,
+                            displayName = post.authorDisplayName,
+                            size = 46.dp,
+                            showStoryRing = true,
+                            avatarBase64 = avatarPhotoBase64
+                        )
+                    }
+                    if (!isOwnPost && !rankedPost.followingAuthor) {
+                        Surface(
+                            shape = CircleShape,
+                            color = PulseCoral,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onFollowClick)
+                                .testTag("rail_follow_badge_${post.id}")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Quick follow creator",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 RailActionButton(
@@ -448,6 +503,17 @@ private fun ReelFeedPage(
                     onClick = onShareClick,
                     testTag = "share_button_${post.id}"
                 )
+
+                if (isOwnPost) {
+                    RailActionButton(
+                        icon = Icons.Filled.DeleteOutline,
+                        label = "Delete",
+                        tint = PulseCoral,
+                        contentDescription = "Delete post",
+                        onClick = onDeleteClick,
+                        testTag = "feed_delete_button_${post.id}"
+                    )
+                }
             }
         }
     }

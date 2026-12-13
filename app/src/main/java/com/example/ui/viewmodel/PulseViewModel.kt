@@ -240,31 +240,16 @@ class PulseViewModel(
         initialValue = UiState.Loading
     )
 
-    val exploreRankedPosts: StateFlow<List<RankedPost>> = combine(
+    val allRankedPostsState: StateFlow<List<RankedPost>> = combine(
         rawPostsState,
         userProfileState,
         likedRefsState,
         savedRefsState,
-        effectiveFollowingIds,
-        _selectedCategoryFilter,
-        _searchQuery
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val postsUi = values[0] as UiState<List<Post>>
-        @Suppress("UNCHECKED_CAST")
-        val profileUi = values[1] as UiState<UserProfile?>
-        @Suppress("UNCHECKED_CAST")
-        val likedRefs = values[2] as List<LikedPostRef>
-        @Suppress("UNCHECKED_CAST")
-        val savedRefs = values[3] as List<SavedPostRef>
-        @Suppress("UNCHECKED_CAST")
-        val followingIds = values[4] as Set<String>
-        val categoryFilter = values[5] as String?
-        val query = (values[6] as String).trim().lowercase()
-
+        effectiveFollowingIds
+    ) { postsUi, profileUi, likedRefs, savedRefs, followingIds ->
         val posts = (postsUi as? UiState.Success)?.data.orEmpty()
         val interests = (profileUi as? UiState.Success)?.data?.interests.orEmpty()
-        val ranked = FeedRankingEngine.rankPosts(
+        FeedRankingEngine.rankPosts(
             posts = posts,
             userInterests = interests,
             likedRefs = likedRefs,
@@ -272,15 +257,18 @@ class PulseViewModel(
             followingIds = followingIds,
             mode = FeedMode.FOR_YOU
         )
-        ranked.filter { item ->
-            val matchesCat = categoryFilter == null || item.post.category.equals(categoryFilter, ignoreCase = true)
-            val matchesQuery = query.isEmpty() ||
-                item.post.caption.lowercase().contains(query) ||
-                item.post.authorHandle.lowercase().contains(query) ||
-                item.post.category.lowercase().contains(query) ||
-                item.post.tags.any { it.lowercase().contains(query) }
-            matchesCat && matchesQuery
-        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val exploreRankedPosts: StateFlow<List<RankedPost>> = combine(
+        allRankedPostsState,
+        _selectedCategoryFilter,
+        _searchQuery
+    ) { allRanked, categoryFilter, query ->
+        FeedRankingEngine.filterExplorePosts(
+            rankedPosts = allRanked,
+            categoryFilter = categoryFilter,
+            searchQuery = query
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val activeCommentsState: StateFlow<UiState<List<PostComment>>> =

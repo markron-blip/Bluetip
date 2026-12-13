@@ -111,6 +111,24 @@ object FeedRankingEngine {
         return scored.sortedByDescending { it.totalScore }
     }
 
+    fun filterExplorePosts(
+        rankedPosts: List<RankedPost>,
+        categoryFilter: String?,
+        searchQuery: String
+    ): List<RankedPost> {
+        val rawQuery = searchQuery.trim().lowercase()
+        val normalizedToken = rawQuery.removePrefix("@").removePrefix("#")
+        return rankedPosts.filter { item ->
+            val matchesCat = categoryFilter == null || item.post.category.equals(categoryFilter, ignoreCase = true)
+            val matchesQuery = rawQuery.isEmpty() ||
+                item.post.caption.lowercase().contains(rawQuery) ||
+                item.post.authorHandle.lowercase().contains(normalizedToken) ||
+                item.post.category.lowercase().contains(normalizedToken) ||
+                item.post.tags.any { it.lowercase().contains(normalizedToken) }
+            matchesCat && matchesQuery
+        }
+    }
+
     private fun buildMatchReason(
         mode: FeedMode,
         category: String,

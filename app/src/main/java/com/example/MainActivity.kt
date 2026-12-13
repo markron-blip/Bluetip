@@ -176,6 +176,7 @@ private fun AuthenticatedPulseShell(
     val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val feedState by viewModel.rankedFeedState.collectAsStateWithLifecycle()
     val feedMode by viewModel.feedMode.collectAsStateWithLifecycle()
+    val allRankedPosts by viewModel.allRankedPostsState.collectAsStateWithLifecycle()
     val explorePosts by viewModel.exploreRankedPosts.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategoryFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -256,9 +257,6 @@ private fun AuthenticatedPulseShell(
                     }
                 }
 
-                val allRankedPosts = remember(feedState, explorePosts) {
-                    (feedState as? UiState.Success)?.data ?: explorePosts
-                }
                 val likedIds = remember(likedRefs) { likedRefs.map { it.postId }.toSet() }
                 val savedIds = remember(savedRefs) { savedRefs.map { it.postId }.toSet() }
                 val followingIds = effectiveFollowingIds
@@ -274,14 +272,14 @@ private fun AuthenticatedPulseShell(
                         }
                     }
                 }
-                val myPosts = remember(explorePosts, currentUserId) {
-                    explorePosts.filter { it.post.authorId == currentUserId }
+                val myPosts = remember(allRankedPosts, currentUserId) {
+                    allRankedPosts.filter { it.post.authorId == currentUserId }
                 }
-                val likedPosts = remember(explorePosts, likedIds) {
-                    explorePosts.filter { it.post.id in likedIds }
+                val likedPosts = remember(allRankedPosts, likedIds) {
+                    allRankedPosts.filter { it.post.id in likedIds }
                 }
-                val savedPosts = remember(explorePosts, savedIds) {
-                    explorePosts.filter { it.post.id in savedIds }
+                val savedPosts = remember(allRankedPosts, savedIds) {
+                    allRankedPosts.filter { it.post.id in savedIds }
                 }
                 val myPublicProfile = remember(publicProfiles, currentUserId) {
                     publicProfiles.firstOrNull { it.userId == currentUserId }
@@ -421,6 +419,7 @@ private fun AuthenticatedPulseShell(
                                             }
                                         },
                                         onToggleFollow = viewModel::toggleFollow,
+                                        onDeletePost = viewModel::deletePost,
                                         onCreatePostClick = { navigateToTab(ROUTE_CREATE) },
                                         onSeedStarterPosts = viewModel::seedStarterPosts,
                                         avatarPhotoByUserId = avatarPhotoByUserId,
@@ -616,8 +615,8 @@ private fun AuthenticatedPulseShell(
                     }
 
                     // Full-screen post detail modal overlay
-                    val activeDetailPost: RankedPost? = remember(detailPostId, explorePosts) {
-                        detailPostId?.let { id -> explorePosts.firstOrNull { it.post.id == id } }
+                    val activeDetailPost: RankedPost? = remember(detailPostId, allRankedPosts) {
+                        detailPostId?.let { id -> allRankedPosts.firstOrNull { it.post.id == id } }
                     }
                     if (activeDetailPost != null) {
                         PostDetailOverlay(
@@ -627,6 +626,22 @@ private fun AuthenticatedPulseShell(
                             onToggleLike = { viewModel.toggleLike(activeDetailPost) },
                             onToggleSave = { viewModel.toggleSave(activeDetailPost) },
                             onOpenComments = { viewModel.openComments(activeDetailPost.post.id) },
+                            onToggleFollow = {
+                                viewModel.toggleFollow(
+                                    activeDetailPost.post.authorId,
+                                    activeDetailPost.post.authorHandle,
+                                    activeDetailPost.followingAuthor
+                                )
+                            },
+                            onOpenCreatorProfile = {
+                                val authorId = activeDetailPost.post.authorId
+                                detailPostId = null
+                                if (authorId == currentUserId) {
+                                    navigateToTab(ROUTE_PROFILE)
+                                } else {
+                                    inspectedCreatorId = authorId
+                                }
+                            },
                             onDeletePost = { viewModel.deletePost(activeDetailPost.post.id) }
                         )
                     }
@@ -636,8 +651,8 @@ private fun AuthenticatedPulseShell(
                         inspectedCreatorId?.let { uid -> publicProfiles.firstOrNull { it.userId == uid } }
                     }
                     if (activeCreator != null) {
-                        val creatorPosts = remember(explorePosts, activeCreator.userId) {
-                            explorePosts.filter { it.post.authorId == activeCreator.userId }
+                        val creatorPosts = remember(allRankedPosts, activeCreator.userId) {
+                            allRankedPosts.filter { it.post.authorId == activeCreator.userId }
                         }
                         val creatorLocation = remember(sharedCreatorLocations, activeCreator.userId) {
                             sharedCreatorLocations.firstOrNull { it.userId == activeCreator.userId }
@@ -671,10 +686,9 @@ private fun AuthenticatedPulseShell(
                     }
 
                     // Comments bottom sheet
-                    val commentsPost = remember(activeCommentsPostId, allRankedPosts, explorePosts) {
+                    val commentsPost = remember(activeCommentsPostId, allRankedPosts) {
                         activeCommentsPostId?.let { id ->
-                            explorePosts.firstOrNull { it.post.id == id }?.post
-                                ?: allRankedPosts.firstOrNull { it.post.id == id }?.post
+                            allRankedPosts.firstOrNull { it.post.id == id }?.post
                         }
                     }
                     if (commentsPost != null) {

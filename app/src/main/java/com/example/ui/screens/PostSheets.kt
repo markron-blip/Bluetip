@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -406,8 +409,12 @@ fun PostDetailOverlay(
     onToggleLike: () -> Unit,
     onToggleSave: () -> Unit,
     onOpenComments: () -> Unit,
+    onToggleFollow: () -> Unit = {},
+    onOpenCreatorProfile: () -> Unit = {},
     onDeletePost: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     BackHandler(onBack = onClose)
 
     Box(
@@ -442,10 +449,7 @@ fun PostDetailOverlay(
             }
             if (isOwnPost) {
                 IconButton(
-                    onClick = {
-                        onDeletePost()
-                        onClose()
-                    },
+                    onClick = { showDeleteConfirm = true },
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(Color.Black.copy(alpha = 0.5f))
@@ -462,12 +466,38 @@ fun PostDetailOverlay(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            Text(
-                text = "@${rankedPost.post.authorHandle}",
-                style = MaterialTheme.typography.titleMedium,
-                color = NeonCyan,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "@${rankedPost.post.authorHandle}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = NeonCyan,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onOpenCreatorProfile)
+                )
+                if (!isOwnPost) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (rankedPost.followingAuthor) Color.White.copy(alpha = 0.22f) else PulseCoral,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onToggleFollow)
+                            .testTag("post_detail_follow_button")
+                    ) {
+                        Text(
+                            text = if (rankedPost.followingAuthor) "Following" else "Follow",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = rankedPost.post.caption,
@@ -475,7 +505,7 @@ fun PostDetailOverlay(
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -522,8 +552,54 @@ fun PostDetailOverlay(
                         tint = if (rankedPost.savedByMe) NeonCyan else Color.White
                     )
                 }
+                IconButton(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "@${rankedPost.post.authorHandle} on Bluetip: ${rankedPost.post.caption}"
+                            )
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share post"))
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .testTag("post_detail_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = "Share post",
+                        tint = Color.White
+                    )
+                }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete this post?") },
+            text = { Text("This will permanently remove your post from the public feed.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeletePost()
+                        onClose()
+                    }
+                ) {
+                    Text("Delete", color = PulseCoral, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
