@@ -183,6 +183,9 @@ private fun AuthenticatedPulseShell(
     val likedRefs by viewModel.likedRefsState.collectAsStateWithLifecycle()
     val savedRefs by viewModel.savedRefsState.collectAsStateWithLifecycle()
     val followingRefs by viewModel.followingRefsState.collectAsStateWithLifecycle()
+    val effectiveFollowingIds by viewModel.effectiveFollowingIds.collectAsStateWithLifecycle()
+    val pendingFollowIds by viewModel.pendingFollowIds.collectAsStateWithLifecycle()
+    val followError by viewModel.followError.collectAsStateWithLifecycle()
     val followersRefs by viewModel.followersRefsState.collectAsStateWithLifecycle()
     val activeCommentsPostId by viewModel.activeCommentsPostId.collectAsStateWithLifecycle()
     val activeCommentsState by viewModel.activeCommentsState.collectAsStateWithLifecycle()
@@ -258,7 +261,7 @@ private fun AuthenticatedPulseShell(
                 }
                 val likedIds = remember(likedRefs) { likedRefs.map { it.postId }.toSet() }
                 val savedIds = remember(savedRefs) { savedRefs.map { it.postId }.toSet() }
-                val followingIds = remember(followingRefs) { followingRefs.map { it.targetUserId }.toSet() }
+                val followingIds = effectiveFollowingIds
                 val avatarPhotoByUserId = remember(publicProfiles, profile, currentUserId) {
                     buildMap {
                         publicProfiles.forEach { pub ->
@@ -589,7 +592,13 @@ private fun AuthenticatedPulseShell(
                             likedPosts = likedPosts,
                             followersCount = displayedFollowersCount,
                             followingIds = followingIds,
-                            onDismiss = { connectionsInitialTab = null },
+                            pendingFollowIds = pendingFollowIds,
+                            followErrorMessage = followError,
+                            onDismissFollowError = viewModel::clearFollowError,
+                            onDismiss = {
+                                viewModel.clearFollowError()
+                                connectionsInitialTab = null
+                            },
                             onToggleFollow = viewModel::toggleFollow,
                             onOpenCreatorProfile = { uid ->
                                 connectionsInitialTab = null

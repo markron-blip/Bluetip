@@ -74,6 +74,14 @@ class PulseViewModel(
     private val _activeRouteState = MutableStateFlow<UiState<ComputedRoute>?>(null)
     val activeRouteState: StateFlow<UiState<ComputedRoute>?> = _activeRouteState.asStateFlow()
 
+    private val _pendingFollowIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingFollowIds: StateFlow<Set<String>> = _pendingFollowIds.asStateFlow()
+
+    private val _optimisticFollowOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    private val _followError = MutableStateFlow<String?>(null)
+    val followError: StateFlow<String?> = _followError.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
 
@@ -135,6 +143,19 @@ class PulseViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val effectiveFollowingIds: StateFlow<Set<String>> = combine(
+        followingRefsState,
+        _optimisticFollowOverrides
+    ) { refs, overrides ->
+        val ids = refs.mapNotNull { ref ->
+            ref.targetUserId.ifBlank { ref.id }.takeIf { it.isNotBlank() }
+        }.toMutableSet()
+        overrides.forEach { (uid, shouldFollow) ->
+            if (shouldFollow) ids.add(uid) else ids.remove(uid)
+        }
+        ids.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
     val followersRefsState: StateFlow<List<FollowerRef>> =
         repository.observeFollowersRefs(currentUserId)
             .catch { error ->
@@ -181,7 +202,7 @@ class PulseViewModel(
         userProfileState,
         likedRefsState,
         savedRefsState,
-        followingRefsState,
+        effectiveFollowingIds,
         _feedMode
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -193,7 +214,7 @@ class PulseViewModel(
         @Suppress("UNCHECKED_CAST")
         val savedRefs = values[3] as List<SavedPostRef>
         @Suppress("UNCHECKED_CAST")
-        val followingRefs = values[4] as List<FollowingRef>
+        val followingIds = values[4] as Set<String>
         val mode = values[5] as FeedMode
 
         when (postsUi) {
@@ -202,7 +223,6 @@ class PulseViewModel(
             is UiState.Success -> {
                 val interests = (profileUi as? UiState.Success)?.data?.interests.orEmpty()
                 val savedIds = savedRefs.map { it.postId }.toSet()
-                val followingIds = followingRefs.map { it.targetUserId }.toSet()
                 val ranked = FeedRankingEngine.rankPosts(
                     posts = postsUi.data,
                     userInterests = interests,
@@ -225,7 +245,7 @@ class PulseViewModel(
         userProfileState,
         likedRefsState,
         savedRefsState,
-        followingRefsState,
+        effectiveFollowingIds,
         _selectedCategoryFilter,
         _searchQuery
     ) { values ->
@@ -238,7 +258,7 @@ class PulseViewModel(
         @Suppress("UNCHECKED_CAST")
         val savedRefs = values[3] as List<SavedPostRef>
         @Suppress("UNCHECKED_CAST")
-        val followingRefs = values[4] as List<FollowingRef>
+        val followingIds = values[4] as Set<String>
         val categoryFilter = values[5] as String?
         val query = (values[6] as String).trim().lowercase()
 
@@ -249,7 +269,7 @@ class PulseViewModel(
             userInterests = interests,
             likedRefs = likedRefs,
             savedPostIds = savedRefs.map { it.postId }.toSet(),
-            followingIds = followingRefs.map { it.targetUserId }.toSet(),
+            followingIds = followingIds,
             mode = FeedMode.FOR_YOU
         )
         ranked.filter { item ->
@@ -403,15 +423,41 @@ class PulseViewModel(
         }
     }
 
+    fun clearFollowError() {
+        _followError.value = null
+    }
+
     fun toggleFollow(targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) {
+        if (targetUserId.isBlank() || targetUserId == currentUserId || targetUserId in _pendingFollowIds.value) {
+            return
+        }
         val myHandle = (userProfileState.value as? UiState.Success)?.data?.handle
             ?.takeIf { it.length >= 3 }
             ?: "creator_${currentUserId.take(6).lowercase()}"
+        val desiredFollowing = !currentlyFollowing
+        _followError.value = null
+        _pendingFollowIds.value = _pendingFollowIds.value + targetUserId
+        _optimisticFollowOverrides.value = _optimisticFollowOverrides.value + (targetUserId to desiredFollowing)
+
         viewModelScope.launch {
             val result = repository.toggleFollow(targetUserId, targetHandle, myHandle, currentlyFollowing)
-            result.onFailure { err ->
-                _events.tryEmit(err.localizedMessage ?: "Could not update follow status")
-            }
+            _pendingFollowIds.value = _pendingFollowIds.value - targetUserId
+            result.fold(
+                onSuccess = {
+                    val synced = followingRefsState.value.any {
+                        it.targetUserId.ifBlank { it.id } == targetUserId
+                    }
+                    if (synced == desiredFollowing) {
+                        _optimisticFollowOverrides.value = _optimisticFollowOverrides.value - targetUserId
+                    }
+                },
+                onFailure = { err ->
+                    _optimisticFollowOverrides.value = _optimisticFollowOverrides.value - targetUserId
+                    val msg = err.localizedMessage ?: "Could not update follow status"
+                    _followError.value = msg
+                    _events.tryEmit(msg)
+                }
+            )
         }
     }
 

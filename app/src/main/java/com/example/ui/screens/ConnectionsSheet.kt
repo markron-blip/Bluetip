@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -89,6 +91,9 @@ fun ConnectionsSheet(
     likedPosts: List<RankedPost>,
     followersCount: Long,
     followingIds: Set<String>,
+    pendingFollowIds: Set<String> = emptySet(),
+    followErrorMessage: String? = null,
+    onDismissFollowError: () -> Unit = {},
     onDismiss: () -> Unit,
     onToggleFollow: (targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) -> Unit,
     onOpenCreatorProfile: (String) -> Unit,
@@ -196,15 +201,48 @@ fun ConnectionsSheet(
                     .testTag("connections_search_field")
             )
 
+            if (!followErrorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("connections_follow_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = followErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onDismissFollowError) {
+                            Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+            }
+
             when (activeTab) {
                 ProfileConnectionTab.FOLLOWERS -> {
                     val filtered = remember(followersRefs, profileById, query) {
                         followersRefs.filter { ref ->
-                            val pub = profileById[ref.followerUserId]
-                            query.isEmpty() ||
-                                ref.followerHandle.lowercase().contains(query) ||
-                                (pub?.displayName?.lowercase()?.contains(query) == true) ||
-                                (pub?.bio?.lowercase()?.contains(query) == true)
+                            val uid = ref.followerUserId.ifBlank { ref.id }
+                            val pub = profileById[uid]
+                            val handle = pub?.handle ?: ref.followerHandle
+                            uid.isNotBlank() && (
+                                query.isEmpty() ||
+                                    handle.lowercase().contains(query) ||
+                                    (pub?.displayName?.lowercase()?.contains(query) == true) ||
+                                    (pub?.bio?.lowercase()?.contains(query) == true)
+                                )
                         }
                     }
                     if (filtered.isEmpty()) {
@@ -222,23 +260,27 @@ fun ConnectionsSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(filtered, key = { it.followerUserId }) { ref ->
-                                val pub = profileById[ref.followerUserId]
-                                val isFollowingBack = ref.followerUserId in followingIds
+                            items(filtered, key = { it.followerUserId.ifBlank { it.id } }) { ref ->
+                                val followerUid = ref.followerUserId.ifBlank { ref.id }
+                                val pub = profileById[followerUid]
+                                val resolvedHandle = (pub?.handle ?: ref.followerHandle).ifBlank { "creator" }
+                                val isFollowingBack = followerUid in followingIds
                                 CreatorConnectionRow(
-                                    userId = ref.followerUserId,
-                                    handle = pub?.handle ?: ref.followerHandle,
-                                    displayName = pub?.displayName ?: "@${ref.followerHandle}",
+                                    userId = followerUid,
+                                    isSelf = followerUid == profile.userId,
+                                    handle = resolvedHandle,
+                                    displayName = pub?.displayName ?: "@$resolvedHandle",
                                     bio = pub?.bio,
                                     avatarKey = pub?.avatarKey,
                                     avatarBase64 = pub?.avatarBase64,
                                     isFollowing = isFollowingBack,
+                                    isPending = followerUid in pendingFollowIds,
                                     followLabel = if (isFollowingBack) "Following" else "Follow back",
-                                    onRowClick = { onOpenCreatorProfile(ref.followerUserId) },
+                                    onRowClick = { onOpenCreatorProfile(followerUid) },
                                     onFollowClick = {
                                         onToggleFollow(
-                                            ref.followerUserId,
-                                            pub?.handle ?: ref.followerHandle,
+                                            followerUid,
+                                            resolvedHandle,
                                             isFollowingBack
                                         )
                                     }
@@ -251,11 +293,15 @@ fun ConnectionsSheet(
                 ProfileConnectionTab.FOLLOWING -> {
                     val filtered = remember(followingRefs, profileById, query) {
                         followingRefs.filter { ref ->
-                            val pub = profileById[ref.targetUserId]
-                            query.isEmpty() ||
-                                ref.targetHandle.lowercase().contains(query) ||
-                                (pub?.displayName?.lowercase()?.contains(query) == true) ||
-                                (pub?.bio?.lowercase()?.contains(query) == true)
+                            val uid = ref.targetUserId.ifBlank { ref.id }
+                            val pub = profileById[uid]
+                            val handle = pub?.handle ?: ref.targetHandle
+                            uid.isNotBlank() && (
+                                query.isEmpty() ||
+                                    handle.lowercase().contains(query) ||
+                                    (pub?.displayName?.lowercase()?.contains(query) == true) ||
+                                    (pub?.bio?.lowercase()?.contains(query) == true)
+                                )
                         }
                     }
                     if (filtered.isEmpty()) {
@@ -273,23 +319,27 @@ fun ConnectionsSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(filtered, key = { it.targetUserId }) { ref ->
-                                val pub = profileById[ref.targetUserId]
-                                val currentlyFollowing = ref.targetUserId in followingIds
+                            items(filtered, key = { it.targetUserId.ifBlank { it.id } }) { ref ->
+                                val targetUid = ref.targetUserId.ifBlank { ref.id }
+                                val pub = profileById[targetUid]
+                                val resolvedHandle = (pub?.handle ?: ref.targetHandle).ifBlank { "creator" }
+                                val currentlyFollowing = targetUid in followingIds
                                 CreatorConnectionRow(
-                                    userId = ref.targetUserId,
-                                    handle = pub?.handle ?: ref.targetHandle,
-                                    displayName = pub?.displayName ?: "@${ref.targetHandle}",
+                                    userId = targetUid,
+                                    isSelf = targetUid == profile.userId,
+                                    handle = resolvedHandle,
+                                    displayName = pub?.displayName ?: "@$resolvedHandle",
                                     bio = pub?.bio,
                                     avatarKey = pub?.avatarKey,
                                     avatarBase64 = pub?.avatarBase64,
                                     isFollowing = currentlyFollowing,
+                                    isPending = targetUid in pendingFollowIds,
                                     followLabel = if (currentlyFollowing) "Following" else "Follow",
-                                    onRowClick = { onOpenCreatorProfile(ref.targetUserId) },
+                                    onRowClick = { onOpenCreatorProfile(targetUid) },
                                     onFollowClick = {
                                         onToggleFollow(
-                                            ref.targetUserId,
-                                            pub?.handle ?: ref.targetHandle,
+                                            targetUid,
+                                            resolvedHandle,
                                             currentlyFollowing
                                         )
                                     }
@@ -401,12 +451,14 @@ fun ConnectionsSheet(
 @Composable
 private fun CreatorConnectionRow(
     userId: String,
+    isSelf: Boolean,
     handle: String,
     displayName: String,
     bio: String?,
     avatarKey: String?,
     avatarBase64: String?,
     isFollowing: Boolean,
+    isPending: Boolean,
     followLabel: String,
     onRowClick: () -> Unit,
     onFollowClick: () -> Unit
@@ -417,8 +469,6 @@ private fun CreatorConnectionRow(
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onRowClick)
             .testTag("connection_creator_row_$userId")
     ) {
         Row(
@@ -427,53 +477,75 @@ private fun CreatorConnectionRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CreatorAvatar(
-                avatarKey = avatarKey,
-                displayName = displayName,
-                size = 46.dp,
-                avatarBase64 = avatarBase64
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onRowClick)
+                    .padding(vertical = 2.dp)
+            ) {
+                CreatorAvatar(
+                    avatarKey = avatarKey,
+                    displayName = displayName,
+                    size = 46.dp,
+                    avatarBase64 = avatarBase64
                 )
-                Text(
-                    text = "@$handle",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NeonCyan,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!bio.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = bio,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = "@$handle",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NeonCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!bio.isNullOrBlank()) {
+                        Text(
+                            text = bio,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onFollowClick,
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isFollowing) ObsidianBg else PulseCoral,
-                    contentColor = Color.White
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("connection_follow_btn_$userId")
-            ) {
-                Text(followLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            if (!isSelf) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = onFollowClick,
+                    enabled = !isPending,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isFollowing) ObsidianBg else PulseCoral,
+                        contentColor = Color.White,
+                        disabledContainerColor = if (isFollowing) ObsidianBg.copy(alpha = 0.7f) else PulseCoral.copy(alpha = 0.7f),
+                        disabledContentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("connection_follow_btn_$userId")
+                ) {
+                    if (isPending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(followLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

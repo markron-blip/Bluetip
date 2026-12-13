@@ -301,6 +301,43 @@ test("Atomic follow / unfollow updates public_profiles followersCount", async ()
     updatedAt: pastDate(400),
   });
   await assertSucceeds(unfollowBatch.commit());
+
+  // Reading a non-existent public_profiles doc succeeds cleanly (needed for toggleFollow existence probe)
+  await assertSucceeds(aliceDb.collection("public_profiles").doc("missing_user_777").get());
+
+  // Alice follows back Bob even when Bob has no public_profiles doc yet
+  const followBackMissingProfileBatch = aliceDb.batch();
+  followBackMissingProfileBatch.set(aliceDb.collection("users").doc(ALICE_UID).collection("following").doc(BOB_UID), {
+    userId: ALICE_UID,
+    targetUserId: BOB_UID,
+    targetHandle: "bob_456",
+    createdAt: pastDate(300),
+  });
+  followBackMissingProfileBatch.set(aliceDb.collection("public_profiles").doc(BOB_UID).collection("followers").doc(ALICE_UID), {
+    userId: BOB_UID,
+    followerUserId: ALICE_UID,
+    followerHandle: "alice_creates",
+    createdAt: pastDate(300),
+  });
+  await assertSucceeds(followBackMissingProfileBatch.commit());
+
+  // Legacy public_profiles doc lacking followersCount can still be initialized to 1 on follow
+  await assertSucceeds(
+    bobDb.collection("public_profiles").doc(BOB_UID).set({
+      userId: BOB_UID,
+      handle: "bob_456",
+      displayName: "Bob",
+      visibility: "public",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("public_profiles").doc(BOB_UID).update({
+      followersCount: 1,
+      updatedAt: pastDate(200),
+    })
+  );
 });
 
 test("Creator location sharing opt-in, privacy filtering, and ownership enforcement", async () => {

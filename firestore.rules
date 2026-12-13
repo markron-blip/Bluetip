@@ -24,7 +24,7 @@ service cloud.firestore {
     }
 
     match /public_profiles/{userId} {
-      allow read: if request.auth != null && (resource.data.visibility == 'public' || resource.data.userId == request.auth.uid);
+      allow read: if request.auth != null && (resource == null || resource.data.visibility == 'public' || resource.data.userId == request.auth.uid);
       allow delete: if request.auth != null && request.auth.uid == userId;
       allow create: if request.auth != null && request.auth.uid == userId &&
                        request.resource.data.userId == userId &&
@@ -34,7 +34,8 @@ service cloud.firestore {
                           (!('avatarBase64' in request.resource.data) || request.resource.data.avatarBase64.size() <= 120000)) ||
                          (request.auth.uid != userId &&
                           request.resource.data.followersCount >= 0 &&
-                          (request.resource.data.followersCount == resource.data.followersCount + 1 ||
+                          ((!('followersCount' in resource.data) && request.resource.data.followersCount == 1) ||
+                           request.resource.data.followersCount == resource.data.followersCount + 1 ||
                            request.resource.data.followersCount == resource.data.followersCount - 1))
                        );
 

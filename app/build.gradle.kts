@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.pulsereel.mxtqvk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "4.0"
+    versionCode = 5
+    versionName = "5.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     manifestPlaceholders["MAPS_API_KEY"] = "MY_MAPS_API_KEY"

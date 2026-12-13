@@ -280,6 +280,7 @@ class PulseRepository(
                 batch.set(userRef, privatePayload)
                 batch.set(publicRef, publicPayload)
             } else {
+                val publicSnap = runCatching { publicRef.get().await() }.getOrNull()
                 val updateFields = mutableMapOf<String, Any>(
                     "handle" to sanitizedHandle,
                     "displayName" to cleanDisplayName,
@@ -294,7 +295,27 @@ class PulseRepository(
                     updateFields["avatarBase64"] = FieldValue.delete()
                 }
                 batch.update(userRef, updateFields)
-                batch.update(publicRef, updateFields)
+                if (publicSnap?.exists() == true) {
+                    batch.update(publicRef, updateFields)
+                } else {
+                    val publicPayload = mutableMapOf<String, Any>(
+                        "userId" to uid,
+                        "handle" to sanitizedHandle,
+                        "displayName" to cleanDisplayName,
+                        "bio" to cleanBio,
+                        "avatarKey" to avatarKey,
+                        "interests" to cleanInterests,
+                        "postsCount" to 0L,
+                        "followersCount" to 0L,
+                        "visibility" to "public",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (avatarBase64 != null) {
+                        publicPayload["avatarBase64"] = avatarBase64
+                    }
+                    batch.set(publicRef, publicPayload)
+                }
             }
             batch.commit().await()
             Result.success(Unit)
@@ -494,10 +515,18 @@ class PulseRepository(
             val cleanMyHandle = myHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
                 .take(24)
                 .let { if (it.length >= 3) it else "creator_${uid.take(6).lowercase()}" }
+            val cleanTargetHandle = targetHandle.trim().lowercase().replace(Regex("[^a-z0-9_]"), "")
+                .take(24)
+                .let { if (it.length >= 3) it else "creator_${targetUserId.take(6).lowercase()}" }
+
             val followingRef = db.collection("users").document(uid).collection("following").document(targetUserId)
             val targetProfileRef = db.collection("public_profiles").document(targetUserId)
             val targetFollowerRef = targetProfileRef.collection("followers").document(uid)
             path = followingRef.path
+
+            val targetProfileSnap = runCatching { targetProfileRef.get().await() }.getOrNull()
+            val targetExists = targetProfileSnap?.exists() == true
+            val existingFollowersCount = targetProfileSnap?.getLong("followersCount")
 
             val batch = db.batch()
             if (!currentlyFollowing) {
@@ -506,7 +535,7 @@ class PulseRepository(
                     mapOf(
                         "userId" to uid,
                         "targetUserId" to targetUserId,
-                        "targetHandle" to targetHandle,
+                        "targetHandle" to cleanTargetHandle,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -519,25 +548,61 @@ class PulseRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
-                batch.update(
-                    targetProfileRef,
-                    mapOf(
-                        "followersCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                if (targetExists) {
+                    val nextFollowers = (existingFollowersCount ?: 0L).coerceAtLeast(0L) + 1L
+                    batch.update(
+                        targetProfileRef,
+                        mapOf(
+                            "followersCount" to nextFollowers,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
             } else {
                 batch.delete(followingRef)
                 batch.delete(targetFollowerRef)
-                batch.update(
-                    targetProfileRef,
-                    mapOf(
-                        "followersCount" to FieldValue.increment(-1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                if (targetExists && existingFollowersCount != null && existingFollowersCount > 0L) {
+                    batch.update(
+                        targetProfileRef,
+                        mapOf(
+                            "followersCount" to (existingFollowersCount - 1L).coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
             }
-            batch.commit().await()
+
+            try {
+                batch.commit().await()
+            } catch (batchError: Exception) {
+                if (batchError is CancellationException) throw batchError
+                // Fallback: ensure following + follower link still commits even if target's public_profiles doc failed validation
+                val fallbackBatch = db.batch()
+                if (!currentlyFollowing) {
+                    fallbackBatch.set(
+                        followingRef,
+                        mapOf(
+                            "userId" to uid,
+                            "targetUserId" to targetUserId,
+                            "targetHandle" to cleanTargetHandle,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    fallbackBatch.set(
+                        targetFollowerRef,
+                        mapOf(
+                            "userId" to targetUserId,
+                            "followerUserId" to uid,
+                            "followerHandle" to cleanMyHandle,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    fallbackBatch.delete(followingRef)
+                    fallbackBatch.delete(targetFollowerRef)
+                }
+                fallbackBatch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
