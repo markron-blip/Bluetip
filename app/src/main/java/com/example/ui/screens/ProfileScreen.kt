@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -127,7 +128,9 @@ fun ProfileScreen(
     onPostClick: (RankedPost) -> Unit,
     onOpenConnections: (ProfileConnectionTab) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenAnalytics: () -> Unit
+    onOpenAnalytics: () -> Unit,
+    onOpenChat: () -> Unit = {},
+    hasUnviewedStories: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -195,6 +198,27 @@ fun ProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                IconButton(
+                    onClick = onOpenChat,
+                    modifier = Modifier.testTag("profile_open_chat_button")
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubbleOutline,
+                            contentDescription = "Messages and Stories",
+                            tint = if (hasUnviewedStories) NeonCyan else MaterialTheme.colorScheme.onBackground
+                        )
+                        if (hasUnviewedStories) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(PulseCoral)
+                            )
+                        }
+                    }
+                }
                 IconButton(
                     onClick = onOpenAnalytics,
                     modifier = Modifier.testTag("open_analytics_button")

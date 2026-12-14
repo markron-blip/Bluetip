@@ -277,3 +277,135 @@ data class RankedPost(
     val savedByMe: Boolean,
     val followingAuthor: Boolean
 )
+
+enum class StoryMediaType(val wireValue: String) {
+    TEXT("TEXT"),
+    PHOTO("PHOTO");
+
+    companion object {
+        fun fromWire(raw: String?): StoryMediaType =
+            entries.firstOrNull { it.wireValue == raw } ?: TEXT
+    }
+}
+
+enum class StoryBackgroundStyle(
+    val key: String,
+    val label: String,
+    val startHex: Long,
+    val endHex: Long
+) {
+    CORAL_PULSE("coral_pulse", "Coral Pulse", 0xFFFF3864, 0xFF6B1E6E),
+    NEON_OCEAN("neon_ocean", "Neon Ocean", 0xFF0A244D, 0xFF00C2D1),
+    SUNSET_AMBER("sunset_amber", "Sunset Glow", 0xFFFF7A30, 0xFF8B1E5B),
+    MIDNIGHT_VIOLET("midnight_violet", "Cosmic Night", 0xFF1D154A, 0xFF6B4BFF),
+    EMERALD_GLOW("emerald_glow", "Emerald", 0xFF0B3D3A, 0xFF10B981);
+
+    companion object {
+        fun fromKey(key: String?): StoryBackgroundStyle =
+            entries.firstOrNull { it.key == key } ?: CORAL_PULSE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Story(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorHandle: String = "",
+    val authorDisplayName: String = "",
+    val authorAvatarKey: String? = null,
+    val authorAvatarBase64: String? = null,
+    val mediaType: String = "TEXT",
+    val caption: String = "",
+    val imageBase64: String? = null,
+    val backgroundStyle: String = "coral_pulse",
+    val visibility: String = "public",
+    val expiresAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryView(
+    @DocumentId val id: String = "",
+    val storyId: String = "",
+    val viewerId: String = "",
+    val viewerHandle: String = "",
+    @ServerTimestamp val viewedAt: Timestamp? = null
+)
+
+data class CreatorStoryTray(
+    val authorId: String,
+    val authorHandle: String,
+    val authorDisplayName: String,
+    val authorAvatarKey: String?,
+    val authorAvatarBase64: String?,
+    val stories: List<Story>,
+    val isOwnStory: Boolean,
+    val hasUnviewed: Boolean
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatThread(
+    @DocumentId val id: String = "",
+    val participantIds: List<String> = emptyList(),
+    val participantAId: String = "",
+    val participantAHandle: String = "",
+    val participantADisplayName: String = "",
+    val participantAAvatarKey: String? = null,
+    val participantBId: String = "",
+    val participantBHandle: String = "",
+    val participantBDisplayName: String = "",
+    val participantBAvatarKey: String? = null,
+    val lastMessageText: String = "",
+    val lastMessageSenderId: String = "",
+    val lastMessageStoryId: String? = null,
+    @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val participantIds: List<String> = emptyList(),
+    val senderId: String = "",
+    val senderHandle: String = "",
+    val text: String = "",
+    val imageBase64: String? = null,
+    val storyId: String? = null,
+    val storyPreviewCaption: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+object ChatUtils {
+    fun buildChatId(userId1: String, userId2: String): String {
+        val sorted = sortedParticipantIds(userId1, userId2)
+        return "${sorted[0]}_${sorted[1]}"
+    }
+
+    fun sortedParticipantIds(userId1: String, userId2: String): List<String> =
+        listOf(userId1.trim(), userId2.trim()).sorted()
+
+    fun resolvePeer(thread: ChatThread, myUserId: String): PublicProfile {
+        val isA = thread.participantAId == myUserId
+        return if (isA) {
+            PublicProfile(
+                userId = thread.participantBId,
+                handle = thread.participantBHandle,
+                displayName = thread.participantBDisplayName,
+                avatarKey = thread.participantBAvatarKey
+            )
+        } else {
+            PublicProfile(
+                userId = thread.participantAId,
+                handle = thread.participantAHandle,
+                displayName = thread.participantADisplayName,
+                avatarKey = thread.participantAAvatarKey
+            )
+        }
+    }
+}
+

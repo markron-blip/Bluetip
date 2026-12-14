@@ -3,8 +3,12 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.ChatMessage
+import com.example.data.model.ChatThread
+import com.example.data.model.ChatUtils
 import com.example.data.model.ComputedRoute
 import com.example.data.model.CreatorLocation
+import com.example.data.model.CreatorStoryTray
 import com.example.data.model.FeedMode
 import com.example.data.model.FollowerRef
 import com.example.data.model.FollowingRef
@@ -16,10 +20,15 @@ import com.example.data.model.PublicProfile
 import com.example.data.model.RankedPost
 import com.example.data.model.RouteTravelMode
 import com.example.data.model.SavedPostRef
+import com.example.data.model.Story
+import com.example.data.model.StoryBackgroundStyle
+import com.example.data.model.StoryMediaType
+import com.example.data.model.StoryView
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.repository.PulseRepository
 import com.example.domain.FeedRankingEngine
+import com.example.domain.StoryTrayBuilder
 import com.example.location.LocationHelper
 import com.example.location.RoutesApiClient
 import com.google.android.gms.maps.model.LatLng
@@ -81,6 +90,15 @@ class PulseViewModel(
 
     private val _followError = MutableStateFlow<String?>(null)
     val followError: StateFlow<String?> = _followError.asStateFlow()
+
+    private val _activeChatPeer = MutableStateFlow<PublicProfile?>(null)
+    val activeChatPeer: StateFlow<PublicProfile?> = _activeChatPeer.asStateFlow()
+
+    private val _viewedStoryIds = MutableStateFlow<Set<String>>(emptySet())
+    val viewedStoryIds: StateFlow<Set<String>> = _viewedStoryIds.asStateFlow()
+
+    private val _activeStoryIdForViews = MutableStateFlow<String?>(null)
+    val activeStoryIdForViews: StateFlow<String?> = _activeStoryIdForViews.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events = _events.asSharedFlow()
@@ -287,6 +305,77 @@ class PulseViewModel(
                     }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    val activeStoriesState: StateFlow<List<Story>> =
+        repository.observeActiveStories()
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                Log.w(TAG, "Error observing active stories", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val storyTraysState: StateFlow<List<CreatorStoryTray>> = combine(
+        activeStoriesState,
+        userProfileState,
+        publicProfilesState,
+        _viewedStoryIds
+    ) { stories, profileUi, publicProfiles, viewedIds ->
+        val myProfile = (profileUi as? UiState.Success)?.data
+        StoryTrayBuilder.buildTrays(
+            stories = stories,
+            currentUserId = currentUserId,
+            myProfile = myProfile,
+            publicProfiles = publicProfiles,
+            viewedStoryIds = viewedIds
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val chatThreadsState: StateFlow<List<ChatThread>> =
+        repository.observeUserChats(currentUserId)
+            .catch { error ->
+                if (error is CancellationException &&
+                    generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                ) throw error
+                Log.w(TAG, "Error observing chat threads", error)
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val activeChatMessagesState: StateFlow<UiState<List<ChatMessage>>> =
+        _activeChatPeer.flatMapLatest { peer ->
+            if (peer == null || peer.userId.isBlank() || peer.userId == currentUserId) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                val chatId = ChatUtils.buildChatId(currentUserId, peer.userId)
+                repository.observeChatMessages(chatId, currentUserId)
+                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val firestoreError = generateSequence(error) { it.cause }
+                            .filterIsInstance<FirebaseFirestoreException>()
+                            .firstOrNull()
+                        if (firestoreError == null && error is CancellationException) throw error
+                        emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Unable to load messages"))
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    val activeStoryViewsState: StateFlow<List<StoryView>> =
+        _activeStoryIdForViews.flatMapLatest { storyId ->
+            if (storyId.isNullOrBlank()) {
+                flowOf(emptyList())
+            } else {
+                repository.observeStoryViews(storyId)
+                    .catch { error ->
+                        if (error is CancellationException &&
+                            generateSequence<Throwable>(error) { it.cause }.none { it is FirebaseFirestoreException }
+                        ) throw error
+                        emit(emptyList())
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     fun setFeedMode(mode: FeedMode) {
         _feedMode.value = mode
@@ -590,6 +679,168 @@ class PulseViewModel(
                 onFailure = { err ->
                     UiState.Error(err.localizedMessage ?: "Unable to calculate route.")
                 }
+            )
+        }
+    }
+
+    fun openChatWithCreator(peer: PublicProfile) {
+        if (peer.userId.isBlank() || peer.userId == currentUserId) return
+        val enriched = publicProfilesState.value.firstOrNull { it.userId == peer.userId } ?: peer
+        _activeChatPeer.value = enriched
+    }
+
+    fun openChatWithThread(thread: ChatThread) {
+        val resolved = ChatUtils.resolvePeer(thread, currentUserId)
+        if (resolved.userId.isBlank() || resolved.userId == currentUserId) return
+        val enriched = publicProfilesState.value.firstOrNull { it.userId == resolved.userId } ?: resolved
+        _activeChatPeer.value = enriched
+    }
+
+    fun closeActiveChat() {
+        _activeChatPeer.value = null
+    }
+
+    fun publishStory(
+        mediaType: StoryMediaType,
+        caption: String,
+        imageBase64: String?,
+        backgroundStyle: StoryBackgroundStyle,
+        onSuccess: () -> Unit = {}
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile == null) {
+            _events.tryEmit("Please finish your profile setup first.")
+            return
+        }
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.createStory(
+                profile = profile,
+                mediaType = mediaType,
+                caption = caption,
+                imageBase64 = imageBase64,
+                backgroundStyle = backgroundStyle
+            )
+            _isMutating.value = false
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit("Story shared for 24h!")
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Failed to post story")
+                }
+            )
+        }
+    }
+
+    fun deleteStory(storyId: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isMutating.value = true
+            val result = repository.deleteStory(storyId)
+            _isMutating.value = false
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit("Story deleted")
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not delete story")
+                }
+            )
+        }
+    }
+
+    fun markStoryViewed(story: Story) {
+        if (story.id.isBlank()) return
+        _viewedStoryIds.value = _viewedStoryIds.value + story.id
+        if (story.authorId == currentUserId) return
+        val myHandle = (userProfileState.value as? UiState.Success)?.data?.handle
+            ?: "creator_${currentUserId.take(6).lowercase()}"
+        viewModelScope.launch {
+            repository.markStoryViewed(story.id, myHandle)
+        }
+    }
+
+    fun openStoryViews(storyId: String?) {
+        _activeStoryIdForViews.value = storyId
+    }
+
+    fun sendChatMessage(
+        text: String,
+        imageBase64: String? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val peer = _activeChatPeer.value
+        if (profile == null || peer == null) {
+            _events.tryEmit("Select a creator to message.")
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.sendChatMessage(
+                myProfile = profile,
+                peer = peer,
+                text = text,
+                imageBase64 = imageBase64
+            )
+            result.fold(
+                onSuccess = { onSuccess() },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Failed to send message")
+                }
+            )
+        }
+    }
+
+    fun replyToStory(
+        story: Story,
+        text: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile == null) {
+            _events.tryEmit("Complete your profile to reply.")
+            return
+        }
+        if (story.authorId.isBlank() || story.authorId == currentUserId) return
+        val peer = publicProfilesState.value.firstOrNull { it.userId == story.authorId }
+            ?: PublicProfile(
+                userId = story.authorId,
+                handle = story.authorHandle,
+                displayName = story.authorDisplayName.ifBlank { "@${story.authorHandle}" },
+                avatarKey = story.authorAvatarKey,
+                avatarBase64 = story.authorAvatarBase64
+            )
+        val preview = story.caption.ifBlank {
+            if (story.mediaType == StoryMediaType.PHOTO.wireValue) "Photo story" else "Story"
+        }
+        viewModelScope.launch {
+            val result = repository.sendChatMessage(
+                myProfile = profile,
+                peer = peer,
+                text = text,
+                storyId = story.id,
+                storyPreviewCaption = preview
+            )
+            result.fold(
+                onSuccess = {
+                    _events.tryEmit("Reply sent to @${peer.handle}")
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _events.tryEmit(err.localizedMessage ?: "Could not reply to story")
+                }
+            )
+        }
+    }
+
+    fun deleteChatMessage(chatId: String, messageId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteChatMessage(chatId, messageId)
+            result.fold(
+                onSuccess = { _events.tryEmit("Message removed") },
+                onFailure = { err -> _events.tryEmit(err.localizedMessage ?: "Could not delete message") }
             )
         }
     }

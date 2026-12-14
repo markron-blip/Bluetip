@@ -17,4 +17,7 @@
     <string name="action_load_starter">Load Starter Posts</string>
     <string name="action_create_post">Create Post</string>
     <string name="action_sign_out">Sign out</string>
+    <string name="nav_messages">Messages</string>
+    <string name="action_add_story">Add Story</string>
+    <string name="label_stories">Stories</string>
 </resources>

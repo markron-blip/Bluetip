@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Group
@@ -96,6 +97,7 @@ fun ConnectionsSheet(
     onDismissFollowError: () -> Unit = {},
     onDismiss: () -> Unit,
     onToggleFollow: (targetUserId: String, targetHandle: String, currentlyFollowing: Boolean) -> Unit,
+    onMessageCreator: (PublicProfile) -> Unit = {},
     onOpenCreatorProfile: (String) -> Unit,
     onOpenPost: (RankedPost) -> Unit
 ) {
@@ -277,6 +279,15 @@ fun ConnectionsSheet(
                                     isPending = followerUid in pendingFollowIds,
                                     followLabel = if (isFollowingBack) "Following" else "Follow back",
                                     onRowClick = { onOpenCreatorProfile(followerUid) },
+                                    onMessageClick = {
+                                        onMessageCreator(
+                                            pub ?: PublicProfile(
+                                                userId = followerUid,
+                                                handle = resolvedHandle,
+                                                displayName = "@$resolvedHandle"
+                                            )
+                                        )
+                                    },
                                     onFollowClick = {
                                         onToggleFollow(
                                             followerUid,
@@ -336,6 +347,15 @@ fun ConnectionsSheet(
                                     isPending = targetUid in pendingFollowIds,
                                     followLabel = if (currentlyFollowing) "Following" else "Follow",
                                     onRowClick = { onOpenCreatorProfile(targetUid) },
+                                    onMessageClick = {
+                                        onMessageCreator(
+                                            pub ?: PublicProfile(
+                                                userId = targetUid,
+                                                handle = resolvedHandle,
+                                                displayName = "@$resolvedHandle"
+                                            )
+                                        )
+                                    },
                                     onFollowClick = {
                                         onToggleFollow(
                                             targetUid,
@@ -461,6 +481,7 @@ private fun CreatorConnectionRow(
     isPending: Boolean,
     followLabel: String,
     onRowClick: () -> Unit,
+    onMessageClick: () -> Unit,
     onFollowClick: () -> Unit
 ) {
     Surface(
@@ -520,7 +541,18 @@ private fun CreatorConnectionRow(
                 }
             }
             if (!isSelf) {
-                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(
+                    onClick = onMessageClick,
+                    modifier = Modifier.testTag("connection_message_btn_$userId")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ChatBubbleOutline,
+                        contentDescription = "Message @$handle",
+                        tint = NeonCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
                 Button(
                     onClick = onFollowClick,
                     enabled = !isPending,

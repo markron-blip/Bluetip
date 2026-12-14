@@ -24,8 +24,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -71,7 +73,9 @@ fun ExploreScreen(
     onSelectCategory: (String?) -> Unit,
     onPostClick: (RankedPost) -> Unit,
     onToggleLike: (RankedPost) -> Unit,
-    onCreatorClick: (String) -> Unit
+    onCreatorClick: (String) -> Unit,
+    onOpenChat: () -> Unit = {},
+    hasUnviewedStories: Boolean = false
 ) {
     Column(
         modifier = Modifier
@@ -81,11 +85,38 @@ fun ExploreScreen(
     ) {
         // Search Header
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(
-                text = "Explore",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Explore",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                IconButton(
+                    onClick = onOpenChat,
+                    modifier = Modifier.testTag("explore_open_chat_button")
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = Icons.Filled.ChatBubbleOutline,
+                            contentDescription = "Messages and Stories",
+                            tint = if (hasUnviewedStories) NeonCyan else MaterialTheme.colorScheme.onBackground
+                        )
+                        if (hasUnviewedStories) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(PulseCoral)
+                            )
+                        }
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedTextField(
                 value = searchQuery,

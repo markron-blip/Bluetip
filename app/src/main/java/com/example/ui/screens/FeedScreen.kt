@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -94,6 +96,8 @@ fun FeedScreen(
     onDeletePost: (String) -> Unit = {},
     onCreatePostClick: () -> Unit,
     onSeedStarterPosts: () -> Unit,
+    onOpenChat: () -> Unit = {},
+    hasUnviewedStories: Boolean = false,
     avatarPhotoByUserId: Map<String, String> = emptyMap(),
     autoPlayReels: Boolean = true
 ) {
@@ -181,15 +185,54 @@ fun FeedScreen(
             }
         }
 
-        // Top floating Feed Mode Switcher (Following / For You / Trending)
-        FeedModeTopBar(
-            selectedMode = feedMode,
-            onSelectMode = onSelectFeedMode,
+        // Top floating Feed Mode Switcher + Messages/Stories launcher
+        Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
+                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = 10.dp, start = 16.dp, end = 16.dp)
-        )
+                .padding(top = 10.dp, start = 12.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Spacer(modifier = Modifier.size(44.dp))
+            FeedModeTopBar(
+                selectedMode = feedMode,
+                onSelectMode = onSelectFeedMode
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.48f),
+                border = BorderStroke(
+                    width = if (hasUnviewedStories) 1.5.dp else 1.dp,
+                    color = if (hasUnviewedStories) NeonCyan else Color.White.copy(alpha = 0.14f)
+                ),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenChat)
+                    .testTag("open_chat_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.ChatBubbleOutline,
+                        contentDescription = "Messages and Stories",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    if (hasUnviewedStories) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(9.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(PulseCoral)
+                        )
+                    }
+                }
+            }
+        }
     }
 
     inspectedPost?.let { post ->

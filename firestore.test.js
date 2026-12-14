@@ -50,6 +50,8 @@ test("Unauthenticated users are denied on all collections", async () => {
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("public_profiles").where("visibility", "==", "public").get());
   await assertFails(unauthDb.collection("creator_locations").where("sharingLocation", "==", true).get());
+  await assertFails(unauthDb.collection("stories").where("visibility", "==", "public").get());
+  await assertFails(unauthDb.collection("chats").where("participantIds", "array-contains", ALICE_UID).get());
 });
 
 test("User profile PII isolation and partial update enforcement", async () => {
@@ -394,4 +396,157 @@ test("Creator location sharing opt-in, privacy filtering, and ownership enforcem
 
   // Alice can turn off location sharing by deleting her pin
   await assertSucceeds(aliceDb.collection("creator_locations").doc(ALICE_UID).delete());
+});
+
+test("Stories creation, public listing, view tracking, and owner deletion", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(2000);
+  const futureExpiry = Date.now() + 86_400_000;
+
+  // Reject story spoofing another authorId or containing @DocumentId 'id'
+  await assertFails(
+    bobDb.collection("stories").doc("story_spoof").set({
+      authorId: ALICE_UID,
+      authorHandle: "alice_creates",
+      authorDisplayName: "Alice",
+      mediaType: "TEXT",
+      caption: "Spoofed",
+      backgroundStyle: "coral_pulse",
+      visibility: "public",
+      expiresAtMillis: futureExpiry,
+      createdAt: ts,
+    })
+  );
+
+  // Alice posts a valid text story
+  await assertSucceeds(
+    aliceDb.collection("stories").doc("story_1").set({
+      authorId: ALICE_UID,
+      authorHandle: "alice_creates",
+      authorDisplayName: "Alice",
+      authorAvatarKey: "avatar_coral",
+      mediaType: "TEXT",
+      caption: "Midnight coffee walk in Tokyo!",
+      backgroundStyle: "coral_pulse",
+      visibility: "public",
+      expiresAtMillis: futureExpiry,
+      createdAt: ts,
+    })
+  );
+
+  // Bob can query active public stories and record his own view receipt
+  await assertSucceeds(bobDb.collection("stories").where("visibility", "==", "public").get());
+  await assertSucceeds(
+    bobDb.collection("stories").doc("story_1").collection("views").doc(BOB_UID).set({
+      storyId: "story_1",
+      viewerId: BOB_UID,
+      viewerHandle: "bob_456",
+      viewedAt: pastDate(500),
+    })
+  );
+
+  // Bob cannot delete Alice's story, but Alice can
+  await assertFails(bobDb.collection("stories").doc("story_1").delete());
+  await assertSucceeds(aliceDb.collection("stories").doc("story_1").delete());
+});
+
+test("1-on-1 Chat threads, messages, story replies, and third-party isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_999").firestore();
+  const chatId = `${ALICE_UID}_${BOB_UID}`;
+  const participants = [ALICE_UID, BOB_UID];
+  const ts = pastDate(2000);
+
+  // Charlie cannot create a chat thread on Alice & Bob's behalf
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).set({
+      participantIds: participants,
+      participantAId: ALICE_UID,
+      participantAHandle: "alice_creates",
+      participantADisplayName: "Alice",
+      participantBId: BOB_UID,
+      participantBHandle: "bob_456",
+      participantBDisplayName: "Bob",
+      lastMessageText: "Intruder!",
+      lastMessageSenderId: "charlie_999",
+      lastMessageAt: ts,
+      createdAt: ts,
+    })
+  );
+
+  // Alice sends first message + creates thread atomically
+  const sendBatch = aliceDb.batch();
+  sendBatch.set(aliceDb.collection("chats").doc(chatId), {
+    participantIds: participants,
+    participantAId: ALICE_UID,
+    participantAHandle: "alice_creates",
+    participantADisplayName: "Alice",
+    participantBId: BOB_UID,
+    participantBHandle: "bob_456",
+    participantBDisplayName: "Bob",
+    lastMessageText: "Hey Bob, loved your story!",
+    lastMessageSenderId: ALICE_UID,
+    lastMessageStoryId: "story_bob_1",
+    lastMessageAt: ts,
+    createdAt: ts,
+  });
+  sendBatch.set(aliceDb.collection("chats").doc(chatId).collection("messages").doc("m1"), {
+    chatId,
+    participantIds: participants,
+    senderId: ALICE_UID,
+    senderHandle: "alice_creates",
+    text: "Hey Bob, loved your story!",
+    storyId: "story_bob_1",
+    storyPreviewCaption: "Sunset rooftop vibes",
+    createdAt: ts,
+  });
+  await assertSucceeds(sendBatch.commit());
+
+  // Both Alice and Bob can list their chats and messages
+  await assertSucceeds(bobDb.collection("chats").where("participantIds", "array-contains", BOB_UID).get());
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").where("participantIds", "array-contains", BOB_UID).get()
+  );
+
+  // Non-existent chat doc probe succeeds cleanly
+  await assertSucceeds(aliceDb.collection("chats").doc("alice_123_unknown_999").get());
+
+  // Charlie cannot read Alice & Bob's chat or messages, nor send into their chat
+  await assertFails(charlieDb.collection("chats").doc(chatId).get());
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").where("participantIds", "array-contains", BOB_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("m_hack").set({
+      chatId,
+      participantIds: participants,
+      senderId: "charlie_999",
+      senderHandle: "charlie",
+      text: "Hijack",
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Bob replies and updates chat metadata
+  const replyBatch = bobDb.batch();
+  replyBatch.set(bobDb.collection("chats").doc(chatId).collection("messages").doc("m2"), {
+    chatId,
+    participantIds: participants,
+    senderId: BOB_UID,
+    senderHandle: "bob_456",
+    text: "Thanks Alice! Let's collab soon.",
+    createdAt: pastDate(500),
+  });
+  replyBatch.update(bobDb.collection("chats").doc(chatId), {
+    lastMessageText: "Thanks Alice! Let's collab soon.",
+    lastMessageSenderId: BOB_UID,
+    lastMessageAt: pastDate(500),
+  });
+  await assertSucceeds(replyBatch.commit());
+
+  // Sender can delete own message; peer cannot
+  await assertFails(bobDb.collection("chats").doc(chatId).collection("messages").doc("m1").delete());
+  await assertSucceeds(aliceDb.collection("chats").doc(chatId).collection("messages").doc("m1").delete());
 });

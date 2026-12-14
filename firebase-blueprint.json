@@ -160,6 +160,77 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last location update timestamp." }
       },
       "required": ["userId", "handle", "displayName", "interests", "latitude", "longitude", "sharingLocation", "updatedAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour ephemeral photo or text story displayed in the Chat section.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Creator Firebase Auth UID." },
+        "authorHandle": { "type": "string", "description": "Creator handle." },
+        "authorDisplayName": { "type": "string", "description": "Creator display name." },
+        "authorAvatarKey": { "type": "string", "description": "Creator avatar style key." },
+        "authorAvatarBase64": { "type": "string", "description": "Optional compressed Base64 creator photo." },
+        "mediaType": { "type": "string", "enum": ["TEXT", "PHOTO"], "description": "Story visual mode." },
+        "caption": { "type": "string", "description": "Story text or photo caption." },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG Base64 for photo stories." },
+        "backgroundStyle": { "type": "string", "description": "Gradient backdrop key for text stories." },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "expiresAtMillis": { "type": "integer", "description": "Expiration epoch milliseconds (24 hours after creation)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." }
+      },
+      "required": ["authorId", "authorHandle", "authorDisplayName", "mediaType", "caption", "backgroundStyle", "visibility", "expiresAtMillis", "createdAt"]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "Per-viewer receipt stored under a story.",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "viewerId": { "type": "string" },
+        "viewerHandle": { "type": "string" },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "viewerId", "viewerHandle", "viewedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "1-on-1 direct message thread metadata between two users.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array", "description": "Sorted 2-element list of participant UIDs." },
+        "participantAId": { "type": "string" },
+        "participantAHandle": { "type": "string" },
+        "participantADisplayName": { "type": "string" },
+        "participantAAvatarKey": { "type": "string" },
+        "participantBId": { "type": "string" },
+        "participantBHandle": { "type": "string" },
+        "participantBDisplayName": { "type": "string" },
+        "participantBAvatarKey": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageStoryId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "participantAId", "participantAHandle", "participantADisplayName", "participantBId", "participantBHandle", "participantBDisplayName", "lastMessageText", "lastMessageSenderId", "lastMessageAt", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Direct message or story reply inside a 1-on-1 chat thread.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "participantIds": { "type": "array", "description": "Denormalized 2-element participant UID list." },
+        "senderId": { "type": "string" },
+        "senderHandle": { "type": "string" },
+        "text": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "storyId": { "type": "string" },
+        "storyPreviewCaption": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "participantIds", "senderId", "senderHandle", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -202,6 +273,22 @@
     "/creator_locations/{userId}": {
       "schema": { "$ref": "#/entities/CreatorLocation" },
       "description": "Opt-in shared creator locations for nearby discovery and routing."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Public 24-hour user stories displayed in the Chat section."
+    },
+    "/stories/{storyId}/views/{viewerId}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story view receipts."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Participant-scoped 1-on-1 direct message threads."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Participant-scoped messages inside a chat thread."
     }
   }
 }

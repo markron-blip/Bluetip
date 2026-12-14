@@ -4,6 +4,9 @@ import android.content.Context
 import com.example.R
 import com.example.data.error.OperationType
 import com.example.data.error.handleFirestoreError
+import com.example.data.model.ChatMessage
+import com.example.data.model.ChatThread
+import com.example.data.model.ChatUtils
 import com.example.data.model.CreatorLocation
 import com.example.data.model.FollowerRef
 import com.example.data.model.FollowingRef
@@ -13,6 +16,10 @@ import com.example.data.model.Post
 import com.example.data.model.PostComment
 import com.example.data.model.PublicProfile
 import com.example.data.model.SavedPostRef
+import com.example.data.model.Story
+import com.example.data.model.StoryBackgroundStyle
+import com.example.data.model.StoryMediaType
+import com.example.data.model.StoryView
 import com.example.data.model.StudioMediaPreset
 import com.example.data.model.UserProfile
 import com.google.firebase.Firebase
@@ -201,6 +208,68 @@ class PulseRepository(
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .wrapFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeActiveStories(): Flow<List<Story>> = flow {
+        val uid = requireUserId()
+        val path = "stories"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("visibility", "public")
+                .snapshots()
+                .map { snapshot ->
+                    val now = System.currentTimeMillis()
+                    snapshot.toObjects(Story::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.expiresAtMillis > now }
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeStoryViews(storyId: String): Flow<List<StoryView>> = flow {
+        val uid = requireUserId()
+        require(storyId.isNotBlank()) { "storyId must not be blank" }
+        val path = "stories/$storyId/views"
+        emitAll(
+            db.collection("stories").document(storyId).collection("views")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(StoryView::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.viewedAt?.seconds ?: 0L }
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, uid)
+        )
+    }
+
+    fun observeUserChats(userId: String): Flow<List<ChatThread>> = flow {
+        require(userId.isNotBlank()) { "userId must not be blank" }
+        val path = "chats"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("participantIds", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(ChatThread::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.lastMessageAt?.toDate()?.time ?: 0L }
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, userId)
+        )
+    }
+
+    fun observeChatMessages(chatId: String, currentUserId: String): Flow<List<ChatMessage>> = flow {
+        require(chatId.isNotBlank() && currentUserId.isNotBlank()) { "chatId and userId must not be blank" }
+        val path = "chats/$chatId/messages"
+        emitAll(
+            db.collection("chats").document(chatId).collection("messages")
+                .whereArrayContains("participantIds", currentUserId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                }
+                .wrapFirestoreErrors(OperationType.LIST, path, currentUserId)
         )
     }
 
@@ -807,6 +876,202 @@ class PulseRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createStory(
+        profile: UserProfile,
+        mediaType: StoryMediaType,
+        caption: String,
+        imageBase64: String?,
+        backgroundStyle: StoryBackgroundStyle
+    ): Result<Unit> {
+        val cleanCaption = caption.trim().take(220)
+        var path = "stories"
+        return try {
+            val uid = requireUserId()
+            if (mediaType == StoryMediaType.TEXT) {
+                require(cleanCaption.isNotEmpty()) { "Write something for your story." }
+            } else {
+                require(!imageBase64.isNullOrBlank()) { "Please select a photo for your story." }
+            }
+            if (imageBase64 != null) {
+                require(imageBase64.length <= 180_000) { "Selected story photo is too large." }
+            }
+            val storyRef = db.collection("stories").document()
+            path = storyRef.path
+            val expiresAt = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+
+            val payload = mapOf(
+                "authorId" to uid,
+                "authorHandle" to profile.handle,
+                "authorDisplayName" to profile.displayName,
+                "authorAvatarKey" to profile.avatarKey,
+                "authorAvatarBase64" to profile.avatarBase64?.takeIf { it.length <= 120_000 },
+                "mediaType" to mediaType.wireValue,
+                "caption" to cleanCaption,
+                "imageBase64" to imageBase64,
+                "backgroundStyle" to backgroundStyle.key,
+                "visibility" to "public",
+                "expiresAtMillis" to expiresAt,
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            storyRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStory(storyId: String): Result<Unit> {
+        var path = "stories/$storyId"
+        return try {
+            requireUserId()
+            require(storyId.isNotBlank()) { "storyId missing" }
+            val ref = db.collection("stories").document(storyId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markStoryViewed(storyId: String, viewerHandle: String): Result<Unit> {
+        var path = "stories/$storyId/views"
+        return try {
+            val uid = requireUserId()
+            if (storyId.isBlank()) return Result.success(Unit)
+            val cleanHandle = viewerHandle.ifBlank { "creator_${uid.take(6).lowercase()}" }
+            val viewRef = db.collection("stories").document(storyId).collection("views").document(uid)
+            path = viewRef.path
+            viewRef.set(
+                mapOf(
+                    "storyId" to storyId,
+                    "viewerId" to uid,
+                    "viewerHandle" to cleanHandle,
+                    "viewedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendChatMessage(
+        myProfile: UserProfile,
+        peer: PublicProfile,
+        text: String,
+        imageBase64: String? = null,
+        storyId: String? = null,
+        storyPreviewCaption: String? = null
+    ): Result<Unit> {
+        val cleanText = text.trim().take(1000)
+        var path = "chats"
+        return try {
+            val uid = requireUserId()
+            require(peer.userId.isNotBlank() && peer.userId != uid) { "Cannot message this account." }
+            require(cleanText.isNotEmpty() || !imageBase64.isNullOrBlank()) { "Type a message or pick a photo." }
+            if (imageBase64 != null) {
+                require(imageBase64.length <= 180_000) { "Selected photo is too large." }
+            }
+
+            val participants = ChatUtils.sortedParticipantIds(uid, peer.userId)
+            val chatId = ChatUtils.buildChatId(uid, peer.userId)
+            val chatRef = db.collection("chats").document(chatId)
+            val msgRef = chatRef.collection("messages").document()
+            path = msgRef.path
+
+            val existingThread = runCatching { chatRef.get().await() }.getOrNull()
+            val aIsMe = participants[0] == uid
+            val summaryText = when {
+                cleanText.isNotEmpty() -> cleanText.take(500)
+                else -> "Sent a photo"
+            }
+
+            val msgText = if (cleanText.isNotEmpty()) cleanText else "Photo"
+            val msgPayload = mapOf(
+                "chatId" to chatId,
+                "participantIds" to participants,
+                "senderId" to uid,
+                "senderHandle" to myProfile.handle,
+                "text" to msgText,
+                "imageBase64" to imageBase64,
+                "storyId" to storyId,
+                "storyPreviewCaption" to storyPreviewCaption?.take(120),
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null } as Map<String, Any>
+
+            val batch = db.batch()
+            if (existingThread?.exists() == true) {
+                val updateFields = mutableMapOf<String, Any>(
+                    "lastMessageText" to summaryText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageAt" to FieldValue.serverTimestamp()
+                )
+                if (!storyId.isNullOrBlank()) {
+                    updateFields["lastMessageStoryId"] = storyId
+                } else {
+                    updateFields["lastMessageStoryId"] = FieldValue.delete()
+                }
+                batch.update(chatRef, updateFields)
+            } else {
+                val aId = participants[0]
+                val bId = participants[1]
+                val threadPayload = mapOf(
+                    "participantIds" to participants,
+                    "participantAId" to aId,
+                    "participantAHandle" to if (aIsMe) myProfile.handle else peer.handle,
+                    "participantADisplayName" to if (aIsMe) myProfile.displayName else peer.displayName,
+                    "participantAAvatarKey" to if (aIsMe) myProfile.avatarKey else peer.avatarKey,
+                    "participantBId" to bId,
+                    "participantBHandle" to if (aIsMe) peer.handle else myProfile.handle,
+                    "participantBDisplayName" to if (aIsMe) peer.displayName else myProfile.displayName,
+                    "participantBAvatarKey" to if (aIsMe) peer.avatarKey else myProfile.avatarKey,
+                    "lastMessageText" to summaryText,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageStoryId" to storyId,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null } as Map<String, Any>
+                batch.set(chatRef, threadPayload)
+            }
+            batch.set(msgRef, msgPayload)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteChatMessage(chatId: String, messageId: String): Result<Unit> {
+        var path = "chats/$chatId/messages/$messageId"
+        return try {
+            requireUserId()
+            require(chatId.isNotBlank() && messageId.isNotBlank()) { "Invalid message reference" }
+            val ref = db.collection("chats").document(chatId).collection("messages").document(messageId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

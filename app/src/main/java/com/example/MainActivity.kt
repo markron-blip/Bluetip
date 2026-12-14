@@ -67,12 +67,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
+import com.example.data.model.PublicProfile
 import com.example.data.model.RankedPost
 import com.example.data.model.UiState
 import com.example.data.repository.PulseRepository
 import com.example.domain.AnalyticsTimeframe
 import com.example.domain.CreatorAnalyticsEngine
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.CommentsBottomSheet
 import com.example.ui.screens.ConnectionsSheet
 import com.example.ui.screens.CreatePostScreen
@@ -86,6 +88,8 @@ import com.example.ui.screens.PostDetailOverlay
 import com.example.ui.screens.ProfileConnectionTab
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StoryComposerSheet
+import com.example.ui.screens.StoryViewerOverlay
 import com.example.ui.theme.MidnightSurface
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.PulseCoral
@@ -105,6 +109,7 @@ const val ROUTE_MAP = "map"
 const val ROUTE_PROFILE = "profile"
 const val ROUTE_SETTINGS = "settings"
 const val ROUTE_ANALYTICS = "analytics"
+const val ROUTE_CHAT = "chat"
 
 private const val PREFS_NAME = "bluetip_prefs"
 private const val KEY_AUTO_PLAY = "auto_play_reels"
@@ -196,6 +201,11 @@ private fun AuthenticatedPulseShell(
     val selectedMapCreatorId by viewModel.selectedMapCreatorId.collectAsStateWithLifecycle()
     val selectedTravelMode by viewModel.selectedTravelMode.collectAsStateWithLifecycle()
     val activeRouteState by viewModel.activeRouteState.collectAsStateWithLifecycle()
+    val storyTrays by viewModel.storyTraysState.collectAsStateWithLifecycle()
+    val chatThreads by viewModel.chatThreadsState.collectAsStateWithLifecycle()
+    val activeChatPeer by viewModel.activeChatPeer.collectAsStateWithLifecycle()
+    val activeChatMessagesState by viewModel.activeChatMessagesState.collectAsStateWithLifecycle()
+    val activeStoryViews by viewModel.activeStoryViewsState.collectAsStateWithLifecycle()
     val isMutating by viewModel.isMutating.collectAsStateWithLifecycle()
 
     var autoPlayReels by remember { mutableStateOf(prefs.getBoolean(KEY_AUTO_PLAY, true)) }
@@ -250,6 +260,12 @@ private fun AuthenticatedPulseShell(
                 var detailPostId by remember { mutableStateOf<String?>(null) }
                 var connectionsInitialTab by remember { mutableStateOf<ProfileConnectionTab?>(null) }
                 var openEditProfileSignal by remember { mutableIntStateOf(0) }
+                var showStoryComposer by remember { mutableStateOf(false) }
+                var activeStoryAuthorId by remember { mutableStateOf<String?>(null) }
+
+                val hasUnviewedStories = remember(storyTrays) {
+                    storyTrays.any { !it.isOwnStory && it.hasUnviewed }
+                }
 
                 LaunchedEffect(currentRoute) {
                     if (currentRoute == ROUTE_SETTINGS) {
@@ -312,6 +328,19 @@ private fun AuthenticatedPulseShell(
                         popUpTo(ROUTE_FEED) { saveState = true }
                         launchSingleTop = true
                         restoreState = true
+                    }
+                }
+
+                val openChatRoute: (PublicProfile?) -> Unit = { peer ->
+                    if (peer != null) {
+                        viewModel.openChatWithCreator(peer)
+                    } else {
+                        viewModel.closeActiveChat()
+                    }
+                    if (currentRoute != ROUTE_CHAT) {
+                        navController.navigate(ROUTE_CHAT) {
+                            launchSingleTop = true
+                        }
                     }
                 }
 
@@ -422,6 +451,8 @@ private fun AuthenticatedPulseShell(
                                         onDeletePost = viewModel::deletePost,
                                         onCreatePostClick = { navigateToTab(ROUTE_CREATE) },
                                         onSeedStarterPosts = viewModel::seedStarterPosts,
+                                        onOpenChat = { openChatRoute(null) },
+                                        hasUnviewedStories = hasUnviewedStories,
                                         avatarPhotoByUserId = avatarPhotoByUserId,
                                         autoPlayReels = autoPlayReels
                                     )
@@ -440,7 +471,9 @@ private fun AuthenticatedPulseShell(
                                         onCreatorClick = { uid ->
                                             if (uid == currentUserId) navigateToTab(ROUTE_PROFILE)
                                             else inspectedCreatorId = uid
-                                        }
+                                        },
+                                        onOpenChat = { openChatRoute(null) },
+                                        hasUnviewedStories = hasUnviewedStories
                                     )
                                 }
 
@@ -514,7 +547,9 @@ private fun AuthenticatedPulseShell(
                                         onPostClick = { ranked -> detailPostId = ranked.post.id },
                                         onOpenConnections = { tab -> connectionsInitialTab = tab },
                                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
-                                        onOpenAnalytics = { navController.navigate(ROUTE_ANALYTICS) }
+                                        onOpenAnalytics = { navController.navigate(ROUTE_ANALYTICS) },
+                                        onOpenChat = { openChatRoute(null) },
+                                        hasUnviewedStories = hasUnviewedStories
                                     )
                                 }
 
@@ -574,6 +609,35 @@ private fun AuthenticatedPulseShell(
                                         onBack = { navController.popBackStack() }
                                     )
                                 }
+
+                                composable(ROUTE_CHAT) {
+                                    ChatScreen(
+                                        currentUserId = currentUserId,
+                                        myProfile = profile,
+                                        storyTrays = storyTrays,
+                                        chatThreads = chatThreads,
+                                        publicProfiles = publicProfiles,
+                                        activePeer = activeChatPeer,
+                                        activeMessagesState = activeChatMessagesState,
+                                        onBack = {
+                                            viewModel.closeActiveChat()
+                                            navController.popBackStack()
+                                        },
+                                        onOpenStoryComposer = { showStoryComposer = true },
+                                        onOpenStoryTray = { tray -> activeStoryAuthorId = tray.authorId },
+                                        onOpenThread = viewModel::openChatWithThread,
+                                        onOpenCreatorChat = viewModel::openChatWithCreator,
+                                        onCloseConversation = viewModel::closeActiveChat,
+                                        onSendMessage = { text, imageBase64 ->
+                                            viewModel.sendChatMessage(text = text, imageBase64 = imageBase64)
+                                        },
+                                        onDeleteMessage = viewModel::deleteChatMessage,
+                                        onOpenCreatorProfile = { uid ->
+                                            if (uid == currentUserId) navigateToTab(ROUTE_PROFILE)
+                                            else inspectedCreatorId = uid
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -599,6 +663,10 @@ private fun AuthenticatedPulseShell(
                                 connectionsInitialTab = null
                             },
                             onToggleFollow = viewModel::toggleFollow,
+                            onMessageCreator = { peer ->
+                                connectionsInitialTab = null
+                                openChatRoute(peer)
+                            },
                             onOpenCreatorProfile = { uid ->
                                 connectionsInitialTab = null
                                 if (uid == currentUserId) {
@@ -670,6 +738,11 @@ private fun AuthenticatedPulseShell(
                                     navigateToTab(ROUTE_MAP)
                                 }
                             },
+                            onMessageCreator = {
+                                val target = activeCreator
+                                inspectedCreatorId = null
+                                openChatRoute(target)
+                            },
                             onDismiss = { inspectedCreatorId = null },
                             onToggleFollow = {
                                 viewModel.toggleFollow(
@@ -698,6 +771,52 @@ private fun AuthenticatedPulseShell(
                             avatarPhotoByUserId = avatarPhotoByUserId,
                             onDismiss = viewModel::closeComments,
                             onSendComment = { text -> viewModel.addComment(commentsPost, text) }
+                        )
+                    }
+
+                    if (showStoryComposer) {
+                        StoryComposerSheet(
+                            isSubmitting = isMutating,
+                            onDismiss = { showStoryComposer = false },
+                            onPublishStory = { mediaType, caption, imageBase64, backgroundStyle ->
+                                viewModel.publishStory(
+                                    mediaType = mediaType,
+                                    caption = caption,
+                                    imageBase64 = imageBase64,
+                                    backgroundStyle = backgroundStyle,
+                                    onSuccess = { showStoryComposer = false }
+                                )
+                            }
+                        )
+                    }
+
+                    val storyAuthorId = activeStoryAuthorId
+                    if (storyAuthorId != null) {
+                        StoryViewerOverlay(
+                            trays = storyTrays,
+                            initialAuthorId = storyAuthorId,
+                            currentUserId = currentUserId,
+                            storyViews = activeStoryViews,
+                            isMutating = isMutating,
+                            onMarkViewed = viewModel::markStoryViewed,
+                            onOpenViews = viewModel::openStoryViews,
+                            onDeleteStory = { storyId ->
+                                viewModel.deleteStory(storyId) {
+                                    activeStoryAuthorId = null
+                                }
+                            },
+                            onReplyToStory = { story, text ->
+                                viewModel.replyToStory(story, text)
+                            },
+                            onOpenAuthorProfile = { uid ->
+                                activeStoryAuthorId = null
+                                if (uid == currentUserId) navigateToTab(ROUTE_PROFILE)
+                                else inspectedCreatorId = uid
+                            },
+                            onClose = {
+                                viewModel.openStoryViews(null)
+                                activeStoryAuthorId = null
+                            }
                         )
                     }
                 }

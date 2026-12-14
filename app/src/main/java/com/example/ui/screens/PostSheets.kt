@@ -242,6 +242,7 @@ fun CreatorProfileSheet(
     isFollowing: Boolean,
     sharedLocation: CreatorLocation? = null,
     onRouteToCreator: (() -> Unit)? = null,
+    onMessageCreator: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onToggleFollow: () -> Unit,
     onPostClick: (RankedPost) -> Unit
@@ -283,15 +284,26 @@ fun CreatorProfileSheet(
                     )
                 }
                 if (!isOwnProfile) {
-                    Button(
-                        onClick = onToggleFollow,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isFollowing) SurfaceElevated else PulseCoral
-                        ),
-                        modifier = Modifier.testTag("creator_sheet_follow_button")
-                    ) {
-                        Text(if (isFollowing) "Following" else "Follow")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onMessageCreator != null) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onMessageCreator,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("creator_sheet_message_button")
+                            ) {
+                                Text("Message", color = NeonCyan)
+                            }
+                        }
+                        Button(
+                            onClick = onToggleFollow,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFollowing) SurfaceElevated else PulseCoral
+                            ),
+                            modifier = Modifier.testTag("creator_sheet_follow_button")
+                        ) {
+                            Text(if (isFollowing) "Following" else "Follow")
+                        }
                     }
                 }
             }
